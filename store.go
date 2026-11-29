@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS comments(
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS item_order(
+  parent TEXT NOT NULL,
+  name TEXT NOT NULL,
+  pos INTEGER NOT NULL,
+  PRIMARY KEY(parent, name)
+);
 CREATE INDEX IF NOT EXISTS idx_notes_lesson ON notes(lesson_id);
 CREATE INDEX IF NOT EXISTS idx_comments_lesson ON comments(lesson_id);
 `
@@ -468,6 +474,45 @@ func (s *Store) MissingLessons() map[int64]string {
 		out[id] = rel
 	}
 	return out
+}
+
+// Orders: orden manual de los elementos de cada carpeta del curso (carpeta -> nombre -> posición).
+func (s *Store) Orders() map[string]map[string]int {
+	out := map[string]map[string]int{}
+	rows, err := s.db.Query(`SELECT parent, name, pos FROM item_order`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p, n string
+		var pos int
+		rows.Scan(&p, &n, &pos)
+		if out[p] == nil {
+			out[p] = map[string]int{}
+		}
+		out[p][n] = pos
+	}
+	return out
+}
+
+// SetOrder guarda el orden de una carpeta; parent "*" con lista vacía borra todo el orden manual.
+func (s *Store) SetOrder(parent string, names []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if parent == "*" {
+		tx.Exec(`DELETE FROM item_order`)
+	} else {
+		tx.Exec(`DELETE FROM item_order WHERE parent=?`, parent)
+		for i, n := range names {
+			tx.Exec(`INSERT OR REPLACE INTO item_order(parent, name, pos) VALUES(?,?,?)`, parent, n, i)
+		}
+	}
+	s.touch()
+	return tx.Commit()
 }
 
 func (s *Store) String() string { return fmt.Sprintf("Store(%s)", s.path) }

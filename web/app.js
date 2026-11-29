@@ -12,7 +12,7 @@ const S = {
   cid: null, course: null, lessons: [], byId: {},
   lid: null, lesson: null, notes: [], comments: [],
   tab: 'notas', noteFilter: { q: '', color: '', tag: '' }, commentFilter: '',
-  composeTime: null, composeColor: '', editing: null, attachShot: false,
+  composeTime: null, composeColor: '', editing: null, attachShot: false, composing: false, pendingShot: null, wasPlaying: false, organize: false,
   saveTimer: null, nextTimer: null,
 };
 
@@ -156,26 +156,34 @@ async function showHome() {
     const label = recent.resume ? `Continuar en ${fmtTime(r.position)}` : 'Siguiente lección';
     html += `<div class="section-title">Seguir viendo</div>
       <div class="card continue">
-        <div class="info"><div class="muted" style="font-size:13px">${esc(recent.name)}${r.module ? ' · ' + esc(r.module) : ''}</div>
-          <h2 style="font-size:19px;margin:2px 0 8px">${esc(r.name)}</h2>
+        <div class="info"><div class="muted" style="font-size:.87em">${esc(recent.name)}${r.module ? ' · ' + esc(r.module) : ''}</div>
+          <h2 style="font-size:1.27em;margin:2px 0 8px">${esc(r.name)}</h2>
           <div class="progress"><span style="width:${recent.percent.toFixed(1)}%"></span></div>
           <small class="muted">${recent.completed} de ${recent.total} lecciones · ${Math.round(recent.percent)}%</small></div>
         <a class="btn primary" href="#/curso/${recent.id}/${r.lessonId}">▶ ${label}</a>
       </div>`;
   }
-  html += `<div class="section-title">Cursos (${courses.length})</div>`;
+  html += `<div class="row" style="justify-content:space-between;margin:1.6rem 0 .6rem"><div class="section-title" style="margin:0">Cursos (${courses.length})</div>
+    <div class="row">${st.remote ? '' : `<button class="btn small" id="addCourses">＋ Añadir cursos</button>`}
+    ${courses.length > 1 ? `<button class="btn small ${S.homeOrganize ? 'on' : ''}" id="orgCourses">${S.homeOrganize ? '✓ Listo' : '⇅ Organizar'}</button>` : ''}</div></div>
+    ${S.homeOrganize ? `<div class="alert">Arrastra las tarjetas o usa ↑ ↓ para ordenar los cursos. El orden se guarda en el pendrive.</div>` : ''}`;
   if (!courses.length) {
     html += `<div class="card empty"><h3>No hay cursos todavía</h3>
       <p>Copia cada curso en su propia carpeta dentro de<br><span class="path" style="display:inline-block;margin-top:6px">${esc(st.root || 'la carpeta de cursos')}</span></p>
       <p>Dentro puedes usar subcarpetas para los módulos. Después pulsa <b>Reescanear</b>.</p>
       <button class="btn primary" id="rescanBtn">Reescanear</button></div>`;
   } else {
-    html += `<div class="grid">` + courses.map(courseCard).join('') + `</div>
-      <p class="muted" style="margin-top:18px"><button class="btn small" id="rescanBtn">↻ Reescanear carpeta</button>
-      ${st.remote ? '' : `<span style="margin-left:8px">Carpeta: ${esc(st.root)}</span>`}</p>`;
+    html += `<div class="grid sortable ${S.homeOrganize ? 'organizing' : ''}" id="courseGrid">` + courses.map(courseCard).join('') + `</div>
+      <p class="muted" style="margin-top:1.1rem"><button class="btn small" id="rescanBtn">↻ Reescanear</button>
+      ${st.remote ? '' : `<span style="margin-left:.5rem">${(st.sources || []).length} carpeta(s) de cursos · <a href="#/ajustes">gestionar</a></span>`}</p>`;
   }
   html += `</div>`;
   $('#view').innerHTML = html;
+  const ac = $('#addCourses'); if (ac) ac.onclick = () => browseFolder(st.base);
+  const oc = $('#orgCourses'); if (oc) oc.onclick = () => { S.homeOrganize = !S.homeOrganize; showHome(); };
+  if (S.homeOrganize && $('#courseGrid')) makeSortable($('#courseGrid'), async c => {
+    try { await api('api/course-order', { method: 'POST', body: { ids: keysOf(c) } }); S.state = null; } catch (e) { fail(e); }
+  });
   const rb = $('#rescanBtn');
   if (rb) rb.onclick = async () => { rb.disabled = true; try { S.state = await api('api/rescan', { method: 'POST' }); showHome(); toast('Carpeta escaneada'); } catch (e) { fail(e); rb.disabled = false; } };
 }
@@ -183,7 +191,9 @@ async function showHome() {
 function courseCard(c) {
   const target = c.resume || c.next;
   const done = c.total > 0 && c.completed === c.total;
-  return `<div class="card course-card">
+  const org = S.homeOrganize;
+  return `<div class="card course-card ${org ? 'sort-item' : ''}" ${org ? `draggable="true" data-key="${c.id}"` : ''}>
+    ${org ? `<div class="card-mv"><span class="grip muted">⠿</span><span style="flex:1"></span><button class="btn small mv" data-move="-1" title="Subir">↑</button><button class="btn small mv" data-move="1" title="Bajar">↓</button></div>` : ''}
     <h3>${esc(c.name)}</h3>
     <div class="progress"><span style="width:${c.percent.toFixed(1)}%"></span></div>
     <div class="stats"><span>${c.completed}/${c.total} lecciones · ${Math.round(c.percent)}%</span>
@@ -203,17 +213,18 @@ function leaveCourse() {
   clearInterval(S.saveTimer);
   cancelNext();
   S.cid = null; S.course = null; S.lid = null;
-  document.removeEventListener('keydown', onKey);
+  document.removeEventListener('keydown', onKey, true);
 }
 
 async function showCourse(cid, lid, t) {
   if (S.cid !== cid || !$('#video')) {
     leaveCourse();
     const data = await api(`api/courses/${cid}`);
+    S.organize = false;
     S.cid = cid; S.course = data; S.lessons = data.lessons; S.byId = {};
     S.lessons.forEach(l => S.byId[l.id] = l);
     renderCourseShell();
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     clearInterval(S.saveTimer);
     S.saveTimer = setInterval(() => { const v = $('#video'); if (v && !v.paused) saveProgress(); }, 5000);
   }
@@ -229,7 +240,7 @@ function renderCourseShell() {
   const c = S.course, sm = c.summary, st = S.state;
   const speed = store.get('speed', 1);
   $('#view').innerHTML = `
-  <div class="course-view">
+  <div class="course-view ${store.get('sideHidden', false) ? 'side-hidden' : ''}">
     <aside class="sidebar" id="sidebar">
       <div class="side-head">
         <div class="row" style="justify-content:space-between"><a href="#/">← Cursos</a>
@@ -249,7 +260,8 @@ function renderCourseShell() {
             <a href="#/imprimir/${c.summary.id}">PDF / imprimir</a>
           </div></div>
         <a class="btn small" href="#/buscar?curso=${c.summary.id}">🔎 Notas del curso</a>
-        <button class="btn small ghost" id="resetProg" title="Marcar todo como no visto">↺</button>
+        <button class="btn small" id="orgTree" title="Ordenar lecciones y módulos">⇅ Organizar</button>
+        <button class="btn small ghost" id="resetProg" title="Reiniciar progreso: marcar todo como no visto">↺</button>
       </div>
     </aside>
     <section class="main-col">
@@ -257,14 +269,20 @@ function renderCourseShell() {
         <video id="video" controls playsinline webkit-playsinline x-webkit-airplay="allow" preload="metadata"></video>
         <div class="video-msg hidden" id="videoMsg"></div>
         <div class="next-overlay hidden" id="nextOverlay"></div>
+        <div class="osd hidden" id="osd"></div>
+        <div class="key-hints ${store.get('hints', true) ? '' : 'off'}" id="keyHints" aria-hidden="true">
+          <span><b>Espacio</b> pausa</span><span><b>Intro</b> pantalla completa</span><span><b>← →</b> ±5 s</span>
+          <span><b>C</b> +0,1×</span><span><b>Z</b> −0,1×</span><span><b>X</b> 1×</span>
+          <span><b>N</b> nota</span><span><b>S</b> nota con captura</span><span><b>L</b> temario</span><span><b>M</b> silencio</span>
+        </div>
       </div>
       <div class="lesson-bar">
-        <button class="btn small side-toggle" id="openSide">☰ Temario</button>
+        <button class="btn small side-toggle" id="openSide" title="Mostrar / ocultar el temario (L)">☰ Temario</button>
         <div class="titles"><div class="module" id="lessonModule"></div><h1 id="lessonTitle"></h1></div>
         <div class="ctrls">
           <button class="btn small" id="prevBtn" title="Lección anterior">⏮</button>
           <button class="btn small" id="nextBtn" title="Lección siguiente (Mayús+N)">⏭</button>
-          <select id="speed" title="Velocidad ([ y ])">${SPEEDS.map(s => `<option value="${s}" ${s == speed ? 'selected' : ''}>${s}×</option>`).join('')}</select>
+          <span class="speed"><button class="btn small" id="spDown" title="Más lento (Z)">−</button><button class="btn small" id="spVal" title="Velocidad. Pulsa para volver a 1× (X)">${speed.toFixed(1)}×</button><button class="btn small" id="spUp" title="Más rápido (C)">+</button></span>
           <button class="btn small" id="doneBtn">✓ Completada</button>
           <button class="btn small" id="shotBtn" title="Nota con captura de pantalla">📷</button>
           <div class="menu"><button class="btn small" data-menu="moreMenu">⋯</button>
@@ -287,26 +305,35 @@ function renderCourseShell() {
   renderTree();
   updateCourseProgress();
   const v = $('#video');
-  v.playbackRate = speed;
-  v.addEventListener('ratechange', () => { $('#speed').value = String(v.playbackRate); store.set('speed', v.playbackRate); });
+  v.playbackRate = speed; v.defaultPlaybackRate = speed;
   v.addEventListener('pause', () => saveProgress());
   v.addEventListener('ended', onEnded);
   v.addEventListener('error', onVideoError);
-  v.addEventListener('timeupdate', () => { if (S.composeTime === null) { const c = $('#composeTime'); if (c) c.textContent = '⏱ ' + fmtTime(v.currentTime); } });
-  v.addEventListener('loadedmetadata', () => { v.playbackRate = +$('#speed').value; });
-  $('#speed').onchange = e => { v.playbackRate = +e.target.value; };
+  v.addEventListener('timeupdate', () => { const c = $('#liveTime'); if (c) c.textContent = fmtTime(v.currentTime); });
+  v.addEventListener('loadedmetadata', () => { const sp = store.get('speed', 1); v.playbackRate = sp; v.defaultPlaybackRate = sp; });
+  v.addEventListener('ratechange', () => { if (Math.abs(v.playbackRate - store.get('speed', 1)) > 0.001 && v.readyState > 0) setSpeed(v.playbackRate, true); });
+  $('#spDown').onclick = () => setSpeed(store.get('speed', 1) - 0.1);
+  $('#spUp').onclick = () => setSpeed(store.get('speed', 1) + 0.1);
+  $('#spVal').onclick = () => setSpeed(1);
+  const pw = $('#playerWrap'); let idle;
+  const wake = () => { pw.classList.add('active'); clearTimeout(idle); idle = setTimeout(() => pw.classList.remove('active'), 2500); };
+  pw.addEventListener('mousemove', wake); pw.addEventListener('mouseenter', wake);
+  pw.addEventListener('mouseleave', () => { clearTimeout(idle); pw.classList.remove('active'); });
+  // Que ningún botón se quede con el foco: así Espacio e Intro siempre controlan el vídeo.
+  $$('.ctrls button, .lesson-bar button').forEach(b => b.addEventListener('click', () => setTimeout(() => b.blur(), 0)));
   $('#prevBtn').onclick = () => goRelative(-1);
   $('#nextBtn').onclick = () => goRelative(1);
   $('#doneBtn').onclick = toggleDone;
-  $('#shotBtn').onclick = () => { S.attachShot = true; switchTab('notas'); startNote(); };
+  $('#shotBtn').onclick = () => { switchTab('notas'); startNote(true); };
   $('#restartBtn').onclick = () => { v.currentTime = 0; v.play(); closeMenus(); };
   $('#keysBtn').onclick = () => { closeMenus(); showKeys(); };
   $('#copyLink').onclick = () => { copyText(videoURL(true)); closeMenus(); };
   $('#autoNext').onclick = () => { store.set('autonext', !store.get('autonext', true)); updateAutoNext(); };
   updateAutoNext();
   $('#lessonFilter').oninput = e => renderTree(e.target.value);
-  $('#openSide').onclick = () => $('#sidebar').classList.add('open');
+  $('#openSide').onclick = toggleSidebar;
   $('#closeSide').onclick = () => $('#sidebar').classList.remove('open');
+  $('#orgTree').onclick = () => { S.organize = !S.organize; $('#orgTree').classList.toggle('on', S.organize); $('#lessonFilter').value = ''; renderTree(); };
   $('#resetProg').onclick = async () => {
     if (!confirm('¿Reiniciar el progreso de este curso? Las notas y comentarios no se borran.')) return;
     await api(`api/courses/${S.cid}/reset`, { method: 'POST' }); await refreshCourse(); toast('Progreso reiniciado');
@@ -327,7 +354,84 @@ function lessonIcon(l) {
   return '○';
 }
 
+function renderOrganize() {
+  const render = node => `<div class="sortable" data-parent="${esc(node.rel)}">` + node.items.map(it => {
+    const name = it.type === 'dir' ? it.dir.name : it.type === 'lesson' ? it.lesson.name : it.material.name;
+    const icon = it.type === 'dir' ? '📁' : it.type === 'lesson' ? '▶' : '📄';
+    return `<div class="sort-item" draggable="true" data-key="${esc(it.key)}">
+      <div class="sort-head ${it.type === 'dir' ? 'dir' : ''}"><span class="grip">⠿</span><span>${icon}</span><span class="nm">${esc(name)}</span>
+        <button class="btn ghost small mv" data-move="-1" title="Subir">↑</button><button class="btn ghost small mv" data-move="1" title="Bajar">↓</button></div>
+      ${it.type === 'dir' ? render(it.dir) : ''}</div>`;
+  }).join('') + `</div>`;
+  $('#tree').innerHTML = `<div class="organize-bar"><div>Arrastra los elementos o usa ↑ ↓. Cada uno se mueve dentro de su carpeta. El orden se guarda en la base de datos del curso y decide cuál es la «siguiente lección».</div>
+    <div class="row"><button class="btn small" id="orgReset">Volver al orden por nombre</button><button class="btn small primary" id="orgDone">✓ Listo</button></div></div>` + render(S.course.tree);
+  $('#orgDone').onclick = () => { S.organize = false; $('#orgTree').classList.remove('on'); renderTree(); };
+  $('#orgReset').onclick = async () => {
+    if (!confirm('¿Quitar el orden manual de este curso y volver al orden por nombre?')) return;
+    applyCourseData(await api(`api/order/${S.cid}`, { method: 'POST', body: { reset: true } }));
+  };
+  makeSortable($('#tree'), async c => {
+    try { applyCourseData(await api(`api/order/${S.cid}`, { method: 'POST', body: { parent: c.dataset.parent, names: keysOf(c) } }), true); }
+    catch (e) { fail(e); }
+  });
+}
+
+function applyCourseData(data, keepDom) {
+  S.course = data; S.lessons = data.lessons; S.byId = {};
+  S.lessons.forEach(l => S.byId[l.id] = l);
+  updateCourseProgress();
+  if (S.lid) {
+    const idx = S.lessons.findIndex(x => x.id === S.lid);
+    $('#prevBtn').disabled = idx <= 0; $('#nextBtn').disabled = idx >= S.lessons.length - 1;
+  }
+  if (!keepDom) renderTree();
+}
+
+// Arrastrar y soltar (ratón) + botones ↑ ↓ (táctil). Cada elemento solo se mueve dentro de su contenedor.
+function makeSortable(root, onChange) {
+  let drag = null;
+  root.addEventListener('dragstart', e => {
+    const it = e.target.closest && e.target.closest('.sort-item');
+    if (!it || !root.contains(it)) return;
+    e.stopPropagation();
+    drag = it; it.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', it.dataset.key); } catch {}
+  });
+  root.addEventListener('dragover', e => {
+    if (!drag) return;
+    let over = e.target.closest && e.target.closest('.sort-item');
+    while (over && over.parentElement !== drag.parentElement) over = over.parentElement.closest('.sort-item');
+    if (!over) return;
+    e.preventDefault();
+    if (over === drag) return;
+    const r = over.getBoundingClientRect();
+    const grid = getComputedStyle(drag.parentElement).display === 'grid';
+    const after = grid ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+    over.parentElement.insertBefore(drag, after ? over.nextSibling : over);
+  });
+  root.addEventListener('drop', e => { if (drag) e.preventDefault(); });
+  root.addEventListener('dragend', () => {
+    if (!drag) return;
+    const c = drag.parentElement;
+    drag.classList.remove('dragging'); drag = null;
+    onChange(c);
+  });
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-move]');
+    if (!b || !root.contains(b)) return;
+    e.preventDefault(); e.stopPropagation();
+    const it = b.closest('.sort-item'), d = +b.dataset.move;
+    const sib = d < 0 ? it.previousElementSibling : it.nextElementSibling;
+    if (!sib || !sib.classList.contains('sort-item')) return;
+    it.parentElement.insertBefore(it, d < 0 ? sib : sib.nextSibling);
+    onChange(it.parentElement);
+  });
+}
+const keysOf = c => [...c.children].filter(x => x.classList.contains('sort-item')).map(x => x.dataset.key);
+
 function renderTree(filter = '') {
+  if (S.organize) return renderOrganize();
   const f = fold(filter.trim());
   const tree = S.course.tree;
   const many = S.lessons.length > 60;
@@ -389,10 +493,8 @@ function updateCourseProgress() {
 }
 
 async function refreshCourse() {
-  const data = await api(`api/courses/${S.cid}`);
-  S.course = data; S.lessons = data.lessons; S.byId = {};
-  S.lessons.forEach(l => S.byId[l.id] = l);
-  renderTree($('#lessonFilter').value); updateCourseProgress(); updateDoneBtn();
+  applyCourseData(await api(`api/courses/${S.cid}`), true);
+  renderTree($('#lessonFilter').value); updateDoneBtn();
 }
 
 function videoURL(absolute) {
@@ -408,7 +510,7 @@ async function selectLesson(lid, t) {
   if (!l) { toast('Lección no encontrada'); return; }
   if (S.lid && S.lid !== lid) saveProgress(true);
   cancelNext();
-  S.lid = lid; S.lesson = l; S.composeTime = null; S.editing = null;
+  S.lid = lid; S.lesson = l; S.composeTime = null; S.editing = null; S.composing = false; S.pendingShot = null;
   const v = $('#video');
   $('#videoMsg').classList.add('hidden');
   $$('track', v).forEach(tr => tr.remove());
@@ -566,49 +668,63 @@ function renderNotes() {
   const list = S.notes.filter(n => (!f.color || n.color === f.color) && (!f.tag || n.tags.includes(f.tag)) &&
     words.every(w => fold(n.text + ' ' + n.tags.join(' ')).includes(w)));
   const ed = S.editing && S.editing.kind === 'nota' ? S.notes.find(n => n.id === S.editing.id) : null;
+  const open = ed || S.composing;
   const t = ed ? ed.time : S.composeTime;
-  body.innerHTML = `
+  const composer = !open ? `
+    <div class="note-bar">
+      <button class="btn primary" id="addNoteBtn" title="Fija el momento actual y escribe la nota (N)">＋ Nota en <span id="liveTime">${fmtTime(($('#video') || {}).currentTime)}</span></button>
+      <button class="btn" id="addShotBtn" title="Nota con captura de pantalla (S)">📷 Nota con captura</button>
+      <small class="muted">Atajos: <span class="kbd">N</span> nota · <span class="kbd">S</span> con captura</small>
+    </div>` : `
     <div class="card compose">
       <div class="compose-row">
-        <button class="time-chip" id="composeTime" title="Momento del vídeo de la nota. Pulsa para usar el momento actual.">⏱ ${fmtTime(t ?? ($('#video') || {}).currentTime)}</button>
-        <span class="muted" style="font-size:13px">${ed ? 'Editando nota' : 'Nueva nota en este momento del vídeo'}</span>
+        <button class="time-chip" id="composeTime" title="Momento guardado. Pulsa para cambiarlo al momento actual del vídeo.">⏱ ${fmtTime(t)}</button>
+        <span class="muted" style="font-size:.85em">${ed ? 'Editando nota' : 'Nota en este momento del vídeo'} · <span class="kbd">Intro</span> guarda · <span class="kbd">Mayús+Intro</span> nueva línea · <span class="kbd">Esc</span> cancela</span>
       </div>
-      <textarea id="noteText" placeholder="Escribe tu nota…  (Ctrl+Intro para guardar)">${ed ? esc(ed.text) : ''}</textarea>
+      ${!ed && S.pendingShot ? `<img class="shot" src="${S.pendingShot}" alt="captura" style="max-width:220px;margin:0">` : ''}
+      <textarea id="noteText" placeholder="Escribe tu nota…">${ed ? esc(ed.text) : ''}</textarea>
       <div class="compose-row">
         <div class="colors" id="noteColors">${colorDots(ed ? ed.color : S.composeColor, 'c')}</div>
         <input type="text" id="noteTags" list="tagList" placeholder="Etiquetas, separadas por comas" value="${ed ? esc(ed.tags.join(', ')) : ''}">
         <datalist id="tagList">${tags.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
       </div>
       <div class="compose-row">
-        ${ed ? (ed.hasShot ? `<label class="muted"><input type="checkbox" id="removeShot"> Quitar captura</label>` : '') :
-          `<label class="${S.attachShot ? '' : 'muted'}"><input type="checkbox" id="attachShot" ${S.attachShot ? 'checked' : ''}> 📷 Adjuntar captura del vídeo</label>`}
+        ${ed && ed.hasShot ? `<label class="muted"><input type="checkbox" id="removeShot"> Quitar captura</label>` : ''}
+        ${!ed && S.pendingShot ? `<label class="muted"><input type="checkbox" id="dropShot"> Sin captura</label>` : ''}
         <span style="flex:1"></span>
-        ${ed ? `<button class="btn small" id="cancelEdit">Cancelar</button>` : ''}
+        <button class="btn small" id="cancelNote">Cancelar</button>
         <button class="btn primary small" id="saveNote">${ed ? 'Guardar cambios' : 'Guardar nota'}</button>
       </div>
-    </div>
+    </div>`;
+  body.innerHTML = `
+    ${composer}
     ${S.notes.length ? `<div class="filters">
       <input type="search" id="nf" placeholder="Buscar en las notas de esta lección…" value="${esc(f.q)}">
       <div class="colors" id="nfColors">${colorDots(f.color, 'f')}</div>
       ${usedTags.length ? `<select id="nfTag"><option value="">Todas las etiquetas</option>${usedTags.map(t => `<option ${f.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
     </div>` : ''}
-    <div class="list">${list.map(noteItem).join('') || (S.notes.length ? '<div class="empty">Ninguna nota coincide con el filtro</div>' : '<div class="empty">Aún no hay notas. Pausa el vídeo donde quieras y escribe: la nota guarda el minuto exacto.<br><small>Atajo: tecla <span class="kbd">N</span></small></div>')}</div>`;
+    <div class="list">${list.map(noteItem).join('') || (S.notes.length ? '<div class="empty">Ninguna nota coincide con el filtro</div>' : '<div class="empty">Aún no hay notas. Pulsa <b>＋ Nota</b> (o la tecla <span class="kbd">N</span>) en el momento que quieras: se guarda ese minuto y escribes el texto.</div>')}</div>`;
 
-  const ta = $('#noteText');
-  ta.addEventListener('input', () => { if (S.composeTime === null && !ed) { S.composeTime = ($('#video') || {}).currentTime || 0; } });
-  $('.compose', body).addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); } if (e.key === 'Escape') { e.target.blur(); } });
-  $('#composeTime').onclick = () => {
-    const v = $('#video'); const now = v.currentTime;
-    if (ed) ed.time = now; else S.composeTime = now;
-    $('#composeTime').textContent = '⏱ ' + fmtTime(now);
-  };
-  $$('#noteColors .dot').forEach(d => d.onclick = () => {
-    if (ed) ed.color = d.dataset.c; else S.composeColor = d.dataset.c;
-    $$('#noteColors .dot').forEach(x => x.classList.toggle('sel', x === d));
-  });
-  const as = $('#attachShot'); if (as) as.onchange = () => { S.attachShot = as.checked; };
-  $('#saveNote').onclick = saveNote;
-  const ce = $('#cancelEdit'); if (ce) ce.onclick = () => { S.editing = null; renderNotes(); };
+  if (!open) {
+    $('#addNoteBtn').onclick = () => startNote(false);
+    $('#addShotBtn').onclick = () => startNote(true);
+  } else {
+    $('.compose', body).addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.stopPropagation(); saveNote(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelNote(); }
+    });
+    $('#composeTime').onclick = () => {
+      const now = $('#video').currentTime;
+      if (ed) ed.time = now; else S.composeTime = now;
+      $('#composeTime').textContent = '⏱ ' + fmtTime(now);
+    };
+    $$('#noteColors .dot').forEach(d => d.onclick = () => {
+      if (ed) ed.color = d.dataset.c; else S.composeColor = d.dataset.c;
+      $$('#noteColors .dot').forEach(x => x.classList.toggle('sel', x === d));
+    });
+    $('#saveNote').onclick = saveNote;
+    $('#cancelNote').onclick = cancelNote;
+  }
   const nf = $('#nf');
   if (nf) {
     nf.oninput = () => { f.q = nf.value; const pos = nf.selectionStart; renderNotes(); const n2 = $('#nf'); n2.focus(); n2.setSelectionRange(pos, pos); };
@@ -663,33 +779,44 @@ async function saveNote() {
   const text = $('#noteText').value.trim();
   const tags = $('#noteTags').value.split(',').map(s => s.trim()).filter(Boolean);
   const ed = S.editing && S.editing.kind === 'nota' ? S.notes.find(n => n.id === S.editing.id) : null;
-  const v = $('#video');
   try {
     if (ed) {
       const rs = $('#removeShot');
       await api(`api/notes/${S.cid}/${ed.id}`, { method: 'PUT', body: { time: ed.time, text, color: ed.color, tags, removeShot: rs ? rs.checked : false } });
-      S.editing = null;
     } else {
-      const shot = S.attachShot ? captureFrame() : null;
+      const ds = $('#dropShot');
+      const shot = S.pendingShot && !(ds && ds.checked) ? S.pendingShot : '';
       if (!text && !shot) { toast('Escribe algo en la nota'); return; }
-      if (S.attachShot && !shot) toast('No se pudo hacer la captura (¿vídeo cargado?)');
-      const time = S.composeTime ?? v.currentTime;
-      await api(`api/notes/${S.cid}/${S.lid}`, { method: 'POST', body: { time, text, color: S.composeColor, tags, shot: shot || '' } });
-      S.composeTime = null; S.attachShot = false;
+      await api(`api/notes/${S.cid}/${S.lid}`, { method: 'POST', body: { time: S.composeTime, text, color: S.composeColor, tags, shot } });
     }
     store.set('tags', [...new Set([...store.get('tags', []), ...tags.map(t => t.toLowerCase())])].slice(-200));
-    await loadLessonData(); renderTree($('#lessonFilter').value);
     toast('Nota guardada');
+    finishNote();
+    await loadLessonData(); renderTree($('#lessonFilter').value);
   } catch (e) { fail(e); }
 }
 
-function startNote() {
+// Al terminar una nota se vuelve al vídeo: se quita el foco y se reanuda si estaba reproduciéndose.
+function finishNote() {
+  S.editing = null; S.composing = false; S.composeTime = null; S.pendingShot = null;
+  if (document.activeElement) document.activeElement.blur();
   const v = $('#video');
-  if (v) { v.pause(); S.composeTime = v.currentTime; }
+  if (S.wasPlaying && v) v.play().catch(() => {});
+  S.wasPlaying = false;
+}
+function cancelNote() { finishNote(); renderNotes(); }
+
+function startNote(withShot) {
+  const v = $('#video');
+  if (S.tab !== 'notas') switchTab('notas');
   S.editing = null;
+  if (v) { S.wasPlaying = !v.paused; v.pause(); S.composeTime = v.currentTime; }
+  S.pendingShot = withShot ? captureFrame() : null;
+  if (withShot && !S.pendingShot) toast('No se pudo hacer la captura (¿vídeo cargado?)');
+  S.composing = true;
   renderNotes();
   const ta = $('#noteText');
-  ta.focus();
+  ta.focus({ preventScroll: true });
   ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
@@ -702,7 +829,7 @@ function renderComments() {
   body.innerHTML = `
     <div class="card compose">
       <textarea id="comText" placeholder="Escribe un comentario sobre esta lección: dudas, ideas, lo que has aplicado…  (Ctrl+Intro para publicar)"></textarea>
-      <div class="compose-row"><span class="muted" style="font-size:13px">Los comentarios se acumulan con su fecha; puedes volver cuando quieras y añadir más.</span><span style="flex:1"></span>
+      <div class="compose-row"><span class="muted" style="font-size:.87em">Los comentarios se acumulan con su fecha; puedes volver cuando quieras y añadir más.</span><span style="flex:1"></span>
         <button class="btn primary small" id="saveCom">Añadir comentario</button></div>
     </div>
     ${S.comments.length > 2 ? `<div class="filters"><input type="search" id="cf" placeholder="Buscar en los comentarios…" value="${esc(S.commentFilter)}"></div>` : ''}
@@ -720,7 +847,7 @@ function renderComments() {
     if (!text) return;
     try { await api(`api/comments/${S.cid}/${S.lid}`, { method: 'POST', body: { text } }); await loadLessonData(); renderTree($('#lessonFilter').value); toast('Comentario añadido'); } catch (e) { fail(e); }
   };
-  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } if (e.key === 'Escape') ta.blur(); });
   $('#saveCom').onclick = post;
   const cf = $('#cf');
   if (cf) cf.oninput = () => { S.commentFilter = cf.value; const p = cf.selectionStart; renderComments(); const c2 = $('#cf'); c2.focus(); c2.setSelectionRange(p, p); };
@@ -735,34 +862,79 @@ function renderComments() {
 
 /* ---------- Teclado ---------- */
 function onKey(e) {
-  const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target, tag = (t.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || t.isContentEditable || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$('#modal').classList.contains('hidden')) return;
   const v = $('#video');
   if (!v) return;
-  const k = e.key;
+  const k = e.key.length === 1 && !e.shiftKey ? e.key.toLowerCase() : (e.key === 'L' ? 'l' : e.key);
   const act = {
-    ' ': () => v.paused ? v.play() : v.pause(), k: () => v.paused ? v.play() : v.pause(),
-    ArrowLeft: () => v.currentTime -= 5, ArrowRight: () => v.currentTime += 5,
-    j: () => v.currentTime -= 10, l: () => v.currentTime += 10,
-    n: () => { switchTab('notas'); startNote(); }, N: () => goRelative(1), P: () => goRelative(-1),
-    c: () => { switchTab('comentarios'); $('#comText').focus(); },
-    s: () => { S.attachShot = true; switchTab('notas'); startNote(); },
-    '[': () => stepSpeed(-1), ']': () => stepSpeed(1),
-    f: () => document.fullscreenElement ? document.exitFullscreen() : (v.requestFullscreen || v.webkitEnterFullscreen).call(v),
-    m: () => v.muted = !v.muted,
+    ' ': togglePlay, k: togglePlay,
+    ArrowLeft: () => seekBy(e.shiftKey ? -10 : -5), ArrowRight: () => seekBy(e.shiftKey ? 10 : 5),
+    l: toggleSidebar,
+    n: () => startNote(false), s: () => startNote(true),
+    N: () => goRelative(1), P: () => goRelative(-1),
+    c: () => setSpeed(store.get('speed', 1) + 0.1), z: () => setSpeed(store.get('speed', 1) - 0.1), x: () => setSpeed(1),
+    ']': () => setSpeed(store.get('speed', 1) + 0.1), '[': () => setSpeed(store.get('speed', 1) - 0.1),
+    Enter: toggleFullscreen, f: toggleFullscreen,
+    m: () => { v.muted = !v.muted; osd(v.muted ? '🔇 Silencio' : '🔊 Sonido'); },
   }[k];
-  if (act) { e.preventDefault(); act(); }
+  if (act) {
+    // Fase de captura + preventDefault: así ni los controles del vídeo ni un botón con foco
+    // reciben también la tecla (eso hacía que Espacio pausara y reanudara a la vez).
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'c' || k === 'z') act();
+  }
 }
-function stepSpeed(d) {
+// L: mostrar u ocultar el temario (lista de lecciones). Se recuerda en este dispositivo.
+function toggleSidebar() {
+  const sb = $('#sidebar'), cv = $('.course-view');
+  if (!sb) return;
+  if (window.matchMedia('(max-width: 900px)').matches) { sb.classList.toggle('open'); return; }
+  const hidden = !cv.classList.contains('side-hidden');
+  cv.classList.toggle('side-hidden', hidden);
+  store.set('sideHidden', hidden);
+  osd(hidden ? 'Temario oculto (L)' : 'Temario visible (L)');
+}
+function togglePlay() {
   const v = $('#video');
-  const i = SPEEDS.indexOf(v.playbackRate);
-  const n = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 2 : i) + d))];
-  v.playbackRate = n; toast(`Velocidad ${n}×`, null, null, 1200);
+  if (v.paused || v.ended) { v.play().then(() => osd('▶'), err => toast('No se pudo reproducir: ' + err.message)); }
+  else { v.pause(); osd('❚❚'); }
+}
+function seekBy(d) {
+  const v = $('#video');
+  v.currentTime = Math.max(0, Math.min((v.duration || 1e9) - 0.1, v.currentTime + d));
+  osd((d > 0 ? '+' : '−') + Math.abs(d) + ' s');
+}
+function toggleFullscreen() {
+  const v = $('#video'), wrap = $('#playerWrap');
+  const fs = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fs) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+  else if (wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
+  else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+}
+function setSpeed(n, fromVideo) {
+  n = Math.round(Math.max(0.1, Math.min(4, n)) * 10) / 10;
+  store.set('speed', n);
+  const v = $('#video');
+  if (v && !fromVideo) { v.playbackRate = n; v.defaultPlaybackRate = n; }
+  const l = $('#spVal'); if (l) l.textContent = n.toFixed(1) + '×';
+  osd('Velocidad ' + n.toFixed(1) + '×');
+}
+let osdTimer;
+function osd(text) {
+  const o = $('#osd');
+  if (!o) return;
+  o.textContent = text; o.classList.remove('hidden');
+  clearTimeout(osdTimer); osdTimer = setTimeout(() => o.classList.add('hidden'), 900);
 }
 function showKeys() {
-  const rows = [['Espacio / K', 'Reproducir / pausar'], ['← →', '5 s atrás / adelante'], ['J / L', '10 s atrás / adelante'], ['N', 'Nueva nota en el momento actual'],
-    ['S', 'Nota con captura de pantalla'], ['C', 'Escribir comentario'], ['[ ]', 'Bajar / subir velocidad'], ['Mayús + N / P', 'Lección siguiente / anterior'],
-    ['F', 'Pantalla completa'], ['M', 'Silenciar'], ['Ctrl + Intro', 'Guardar nota o comentario']];
+  const rows = [['Espacio / K', 'Reproducir / pausar'], ['Intro / F', 'Pantalla completa'], ['← →', '5 s atrás / adelante'], ['Mayús + ← →', '10 s atrás / adelante'], ['L', 'Mostrar / ocultar el temario'],
+    ['C', 'Velocidad +0,1'], ['Z', 'Velocidad −0,1'], ['X', 'Velocidad normal (1×)'],
+    ['N', 'Nueva nota: fija el momento actual y escribes'], ['S', 'Nota con captura de pantalla'],
+    ['Intro (escribiendo una nota)', 'Guardar la nota y volver al vídeo'], ['Mayús + Intro', 'Nueva línea en la nota'], ['Esc', 'Cancelar la nota'],
+    ['Mayús + N / P', 'Lección siguiente / anterior'], ['M', 'Silenciar'], ['Ctrl + Intro', 'Publicar comentario']];
   openModal(`<h3>Atajos de teclado</h3><table style="width:100%;margin-top:10px">${rows.map(r => `<tr><td style="padding:4px 10px 4px 0"><span class="kbd">${r[0]}</span></td><td>${r[1]}</td></tr>`).join('')}</table>
     <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal()">Cerrar</button></div>`);
 }
@@ -892,9 +1064,13 @@ async function showSettings() {
     <h1>Ajustes</h1>
     ${st.remote ? `<div class="alert">Estás conectado a otro equipo por la red. Los ajustes se cambian en el equipo que tiene el pendrive.</div>` : `
     <div class="card">
-      <h3>Carpeta de cursos</h3>
-      <p class="muted">Cada subcarpeta es un curso; dentro puede tener módulos (subcarpetas) y vídeos. Si la carpeta está en el pendrive se guarda de forma relativa, así funciona aunque cambie la letra de la unidad o el ordenador.</p>
-      <div class="row"><span class="path">${esc(st.root)}</span><button class="btn" id="chRoot">Cambiar…</button><button class="btn" id="rescan">↻ Reescanear</button></div>
+      <h3>Carpetas de cursos</h3>
+      <p class="muted">Puedes añadir tantas carpetas como quieras. Una <b>biblioteca</b> es una carpeta donde cada subcarpeta es un curso; también puedes añadir un <b>curso suelto</b>. Las carpetas que están en el pendrive se guardan de forma relativa, así funcionan aunque cambie la letra de la unidad o el ordenador.</p>
+      ${(st.sources || []).map(sc => `<div class="src-row"><span>${sc.kind === 'curso' ? '🎬 Curso' : '📚 Biblioteca'}</span><span class="path">${esc(sc.path)}</span>
+        ${!sc.exists ? '<span class="badge warn">no encontrada</span>' : sc.portable ? '<span class="badge ok">en el pendrive</span>' : '<span class="badge warn" title="Esta carpeta no está dentro del pendrive: no viajará contigo a otro ordenador.">fuera del pendrive</span>'}
+        <button class="btn small danger" data-rm-src="${esc(sc.path)}">Quitar</button></div>`).join('') || '<p class="muted">No hay carpetas.</p>'}
+      <div class="row" style="margin-top:.6rem"><button class="btn primary" id="addSrc">＋ Añadir carpeta…</button><button class="btn" id="rescan">↻ Reescanear</button></div>
+      <small class="muted">Quitar una carpeta no borra nada: los vídeos y sus notas siguen en el disco.</small>
     </div>
     <div class="card">
       <h3>Ventana</h3>
@@ -919,6 +1095,12 @@ async function showSettings() {
       </ul>
     </div>
     <div class="card">
+      <h3>Tamaño</h3>
+      <p class="muted">Ajusta por separado el tamaño de toda la interfaz y el del texto. También desde el botón <b>Aa</b> de arriba.</p>
+      <div id="scaleBox">${scaleControls()}</div>
+      <label class="switch" style="margin-top:.6rem"><input type="checkbox" id="hintsOn" ${store.get('hints', true) ? 'checked' : ''}> Mostrar los atajos al pasar el ratón por el vídeo</label>
+    </div>
+    <div class="card">
       <h3>Copias de seguridad</h3>
       <p class="muted">Cada curso guarda su base de datos en <span class="kbd">.curso.db</span>, junto a sus vídeos. Se hace una copia automática en <span class="kbd">.curso-backups</span> (al abrir, cada pocos minutos si hay cambios y al salir), conservando las 15 últimas. Para restaurar, copia una de ellas encima de <span class="kbd">.curso.db</span> con la app cerrada.</p>
       <button class="btn" id="backupNow">Hacer copia ahora</button>
@@ -930,10 +1112,16 @@ async function showSettings() {
     <p class="muted">AulaPortátil ${esc(st.version)} · <a href="#" id="keysLink">Atajos de teclado</a></p>
   </div>`;
   $('#keysLink').onclick = e => { e.preventDefault(); showKeys(); };
+  bindScale($('#scaleBox'));
+  $('#hintsOn').onchange = e => store.set('hints', e.target.checked);
   $('#backupNow').onclick = async () => { try { const r = await api('api/backup', { method: 'POST' }); toast(`Copia hecha de ${r.count} curso(s)`); } catch (e) { fail(e); } };
   if (st.remote) return;
   $('#rescan').onclick = async () => { S.state = await api('api/rescan', { method: 'POST' }); toast(`${S.state.courses.length} curso(s) encontrados`); };
-  $('#chRoot').onclick = () => browseFolder(st.root);
+  $('#addSrc').onclick = () => browseFolder(st.base);
+  $$('[data-rm-src]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Quitar esta carpeta de la app? No se borra ningún archivo.')) return;
+    try { S.state = await api('api/sources', { method: 'POST', body: { action: 'remove', path: b.dataset.rmSrc } }); showSettings(); } catch (e) { fail(e); }
+  });
   $('#appMode').onchange = async e => { await api('api/config', { method: 'POST', body: { browser: e.target.checked ? 'app' : 'normal' } }); toast('Se aplicará la próxima vez que abras la app'); };
   const applyLan = async () => {
     const pinVal = $('#lanPin').value.trim();
@@ -948,18 +1136,62 @@ async function showSettings() {
 async function browseFolder(path) {
   let d;
   try { d = await api('api/browse?ruta=' + encodeURIComponent(path || '')); } catch (e) { fail(e); return; }
-  const b = openModal(`<h3>Elegir carpeta de cursos</h3>
+  const b = openModal(`<h3>Añadir cursos</h3>
+    <p class="muted" style="margin:.3rem 0 0">Busca la carpeta. Para que todo viaje contigo, mejor que esté dentro del pendrive.</p>
     <div class="row" style="margin-top:8px">${d.roots.map(r => `<button class="btn small" data-go="${esc(r)}">${esc(r)}</button>`).join('')}<button class="btn small" data-go="${esc(d.base)}">Pendrive (carpeta de la app)</button></div>
     <div class="path" style="margin-top:10px">${esc(d.path)}</div>
     <div class="dir-list">${d.parent ? `<button data-go="${esc(d.parent)}">⬆ ..</button>` : ''}${d.dirs.map(x => `<button data-go="${esc(x.path)}">📁 ${esc(x.name)}</button>`).join('') || '<div class="empty">Sin subcarpetas</div>'}</div>
-    <div class="row" style="justify-content:flex-end"><button class="btn" id="bCancel">Cancelar</button><button class="btn primary" id="bChoose">Usar esta carpeta</button></div>`);
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="bCancel">Cancelar</button>
+      <button class="btn" id="bCourse" title="Esta carpeta es un único curso (sus subcarpetas son módulos)">Añadir como un curso</button>
+      <button class="btn primary" id="bLib" title="Cada subcarpeta de esta carpeta es un curso">Añadir: cada subcarpeta es un curso</button></div>`);
   $$('[data-go]', b).forEach(x => x.onclick = () => browseFolder(x.dataset.go));
   $('#bCancel').onclick = closeModal;
-  $('#bChoose').onclick = async () => {
-    try { S.state = await api('api/config', { method: 'POST', body: { root: d.path } }); closeModal(); toast(`${S.state.courses.length} curso(s) encontrados`); showSettings(); }
-    catch (e) { fail(e); }
+  const add = async kind => {
+    try {
+      const before = (S.state && S.state.courses.length) || 0;
+      S.state = await api('api/sources', { method: 'POST', body: { action: 'add', path: d.path, kind } });
+      closeModal(); toast(`Añadido. Ahora hay ${S.state.courses.length} curso(s) (${S.state.courses.length - before >= 0 ? '+' : ''}${S.state.courses.length - before}).`);
+      route();
+    } catch (e) { fail(e); }
   };
+  $('#bCourse').onclick = () => add('curso');
+  $('#bLib').onclick = () => add('biblioteca');
 }
+
+/* ---------- Tamaño de interfaz y de texto (por dispositivo) ---------- */
+function applyScale() {
+  const ui = store.get('ui', 1), ts = store.get('ts', 1);
+  document.documentElement.style.setProperty('--ui', ui);
+  document.documentElement.style.setProperty('--ts', ts);
+  requestAnimationFrame(() => document.documentElement.style.setProperty('--top', $('.topbar').offsetHeight + 'px'));
+}
+function scaleControls() {
+  const ui = store.get('ui', 1), ts = store.get('ts', 1);
+  return `<div class="scale-row"><span>Interfaz</span><input type="range" min="0.6" max="1.8" step="0.05" value="${ui}" data-scale="ui"><span id="uiVal">${Math.round(ui * 100)}%</span></div>
+    <div class="scale-row"><span>Texto</span><input type="range" min="0.7" max="2" step="0.05" value="${ts}" data-scale="ts"><span id="tsVal">${Math.round(ts * 100)}%</span></div>
+    <div class="row"><button class="btn small" data-scale-reset>Restablecer (100%)</button><small class="muted">Se guarda en este dispositivo.</small></div>`;
+}
+function bindScale(root) {
+  $$('[data-scale]', root).forEach(r => r.oninput = () => {
+    store.set(r.dataset.scale, +r.value);
+    $('#' + r.dataset.scale + 'Val', root).textContent = Math.round(r.value * 100) + '%';
+    applyScale();
+  });
+  $('[data-scale-reset]', root).onclick = () => { store.set('ui', 1); store.set('ts', 1); applyScale(); root.innerHTML = scaleControls(); bindScale(root); };
+}
+$('#scaleBtn').onclick = e => {
+  e.stopPropagation();
+  let pop = $('#scalePop');
+  if (pop && !pop.classList.contains('hidden')) { pop.remove(); return; }
+  if (pop) pop.remove();
+  pop = document.createElement('div');
+  pop.id = 'scalePop'; pop.className = 'card scale-pop menu-list';
+  pop.innerHTML = scaleControls();
+  $('.topbar').appendChild(pop);
+  bindScale(pop);
+};
+window.addEventListener('resize', applyScale);
+applyScale();
 
 /* ---------- Salir ---------- */
 $('#quitBtn').onclick = async () => {

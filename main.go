@@ -25,17 +25,24 @@ var webFS embed.FS
 
 const (
 	appID       = "aulaportatil"
-	appVersion  = "1.0.0"
+	appVersion  = "1.1.0"
 	defaultPort = 8737
 	defaultLAN  = 8738
 )
 
 type Config struct {
-	Root    string `json:"root"`    // relativa a la carpeta base si está dentro de ella
+	Root    string      `json:"root,omitempty"` // (versión 1.0) carpeta única de cursos
+	Sources []SourceCfg `json:"sources"`        // carpetas de cursos añadidas
+	Order   []string    `json:"courseOrder"`    // orden manual de los cursos
 	LAN     bool   `json:"lan"`     // modo servidor activado al arrancar
 	LANPort int    `json:"lanPort"` // puerto para la red local
 	PIN     string `json:"pin"`     // PIN opcional para acceder desde la red
 	Browser string `json:"browser"` // "app" (ventana tipo app) o "normal"
+}
+
+type SourceCfg struct {
+	Path string `json:"path"` // relativa al pendrive si está dentro de él
+	Kind string `json:"kind"` // biblioteca | curso
 }
 
 type App struct {
@@ -70,7 +77,7 @@ func main() {
 	app := &App{baseDir: base, cfgPath: filepath.Join(base, "app", "config.json")}
 	app.loadConfig()
 	if *flagRoot != "" {
-		app.cfg.Root = app.relToBase(*flagRoot)
+		app.cfg.Sources = []SourceCfg{{Path: app.relToBase(*flagRoot), Kind: "biblioteca"}}
 	}
 
 	// ¿Ya hay una instancia abierta? Entonces solo abrimos el navegador.
@@ -82,12 +89,14 @@ func main() {
 		return
 	}
 
-	root := app.rootDir()
+	srcs := app.sources()
 	fmt.Println("==============================================")
 	fmt.Println(" AulaPortatil", appVersion)
-	fmt.Println(" Carpeta de cursos:", root)
+	for _, s := range srcs {
+		fmt.Println(" Cursos en:", s.Path)
+	}
 	fmt.Println("==============================================")
-	app.lib = NewLibrary(root)
+	app.lib = NewLibrary(srcs, app.cfg.Order, app.relToBase)
 	if err := app.lib.Scan(); err != nil {
 		fmt.Println("Aviso:", err)
 	}
@@ -194,18 +203,32 @@ func (a *App) relToBase(p string) string {
 	return abs
 }
 
-func (a *App) rootDir() string {
-	r := a.cfg.Root
-	if r == "" {
-		r = "Cursos"
+// sources convierte las carpetas guardadas en rutas absolutas. Por defecto, "Cursos" en el pendrive.
+func (a *App) sources() []Source {
+	if len(a.cfg.Sources) == 0 {
+		r := a.cfg.Root
+		if r == "" {
+			r = "Cursos"
+		}
+		a.cfg.Sources = []SourceCfg{{Path: r, Kind: "biblioteca"}}
+		a.cfg.Root = ""
 	}
-	if !filepath.IsAbs(r) {
-		r = filepath.Join(a.baseDir, filepath.FromSlash(r))
+	var out []Source
+	for _, sc := range a.cfg.Sources {
+		p := sc.Path
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(a.baseDir, filepath.FromSlash(p))
+		}
+		if p == filepath.Join(a.baseDir, "Cursos") {
+			os.MkdirAll(p, 0o755)
+		}
+		kind := sc.Kind
+		if kind != "curso" {
+			kind = "biblioteca"
+		}
+		out = append(out, Source{Path: p, Kind: kind, Key: sc.Path})
 	}
-	if r == filepath.Join(a.baseDir, "Cursos") {
-		os.MkdirAll(r, 0o755)
-	}
-	return r
+	return out
 }
 
 func listenLocal(port int) (net.Listener, int, error) {

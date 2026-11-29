@@ -47,6 +47,16 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    navegadores de ordenador y nunca en iPhone/iPad/Apple TV; la app los marca con ⚠.
    Para convertirlos: HandBrake (gratis), ajuste "Fast 1080p30".
 
-6) ATAJOS DE TECLADO (en una lección)
-   Espacio: pausa · ← →: 5 s · J / L: 10 s · N: nueva nota · S: nota con captura
-   C: comentario · [ ]: velocidad · Mayús+N / Mayús+P: lección siguiente / anterior · F: pantalla completa
+6) ATAJOS DE TECLADO (en una lección; al pasar el ratón por el vídeo se muestran)
+   Espacio: reproducir/pausar · Intro: pantalla completa · ← →: 5 s (Mayús: 10 s)
+   C: velocidad +0,1 · Z: velocidad −0,1 · X: velocidad normal (1×)
+   N: nueva nota (fija el momento y escribes; Intro guarda, Mayús+Intro nueva línea, Esc cancela)
+   S: nota con captura · L: mostrar/ocultar el temario · M: silencio
+   Mayús+N / Mayús+P: lección siguiente / anterior
+
+7) MÁS CURSOS, ORDEN Y TAMAÑO
+   - "＋ Añadir cursos" (en Cursos o en Ajustes) añade más carpetas: una carpeta con varios
+     cursos dentro o un curso suelto. Mejor si están dentro del pendrive.
+   - "⇅ Organizar" en la pantalla de cursos ordena los cursos; en el temario de un curso
+     ordena módulos y lecciones. Arrastra o usa las flechas ↑ ↓ (en táctil).
+   - "Aa" (arriba a la derecha) cambia por separado el tamaño de la interfaz y del texto.

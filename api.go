@@ -70,6 +70,9 @@ func (a *App) handler(remote bool) http.Handler {
 	// Solo desde este equipo:
 	mux.HandleFunc("GET /api/browse", a.localOnly(a.apiBrowse))
 	mux.HandleFunc("POST /api/config", a.localOnly(a.apiConfig))
+	mux.HandleFunc("POST /api/sources", a.localOnly(a.apiSources))
+	mux.HandleFunc("POST /api/course-order", a.apiCourseOrder)
+	mux.HandleFunc("POST /api/order/{cid}", a.apiItemOrder)
 	mux.HandleFunc("POST /api/lan", a.localOnly(a.apiLAN))
 	mux.HandleFunc("POST /api/quit", a.localOnly(a.apiQuit))
 
@@ -266,7 +269,21 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if !isRemote(r) {
-		res["root"] = a.lib.Root()
+		type srcOut struct {
+			Path     string `json:"path"`
+			Kind     string `json:"kind"`
+			Portable bool   `json:"portable"`
+			Exists   bool   `json:"exists"`
+		}
+		var srcs []srcOut
+		for _, sc := range a.lib.Sources() {
+			_, err := os.Stat(sc.Path)
+			srcs = append(srcs, srcOut{sc.Path, sc.Kind, !filepath.IsAbs(filepath.FromSlash(sc.Key)), err == nil})
+		}
+		res["sources"] = srcs
+		if len(srcs) > 0 {
+			res["root"] = srcs[0].Path
+		}
 		res["base"] = a.baseDir
 	}
 	writeJSON(w, res)
@@ -933,7 +950,7 @@ func (a *App) apiQR(w http.ResponseWriter, r *http.Request) {
 func (a *App) apiBrowse(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("ruta")
 	if p == "" {
-		p = a.lib.Root()
+		p = a.baseDir
 	}
 	p = filepath.Clean(p)
 	type ent struct {
@@ -991,7 +1008,6 @@ func driveRoots() []string {
 
 func (a *App) apiConfig(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Root    *string `json:"root"`
 		Browser *string `json:"browser"`
 	}
 	readJSON(r, &b)
@@ -999,21 +1015,90 @@ func (a *App) apiConfig(w http.ResponseWriter, r *http.Request) {
 	if b.Browser != nil {
 		a.cfg.Browser = *b.Browser
 	}
-	var newRoot string
-	if b.Root != nil {
-		a.cfg.Root = a.relToBase(*b.Root)
-		newRoot = a.rootDir()
-	}
 	a.saveConfig()
 	a.mu.Unlock()
-	if newRoot != "" {
-		if fi, err := os.Stat(newRoot); err != nil || !fi.IsDir() {
+	a.apiState(w, r)
+}
+
+// apiSources añade o quita carpetas de cursos.
+func (a *App) apiSources(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Action string `json:"action"` // add | remove
+		Path   string `json:"path"`
+		Kind   string `json:"kind"`
+	}
+	if err := readJSON(r, &b); err != nil || b.Path == "" {
+		httpErr(w, 400, "datos no válidos")
+		return
+	}
+	abs, _ := filepath.Abs(b.Path)
+	a.mu.Lock()
+	var list []SourceCfg
+	for _, sc := range a.cfg.Sources {
+		p := sc.Path
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(a.baseDir, filepath.FromSlash(p))
+		}
+		if filepath.Clean(p) == filepath.Clean(abs) {
+			continue // se quita (o se sustituye al añadir de nuevo)
+		}
+		list = append(list, sc)
+	}
+	if b.Action == "add" {
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			a.mu.Unlock()
 			httpErr(w, 400, "La carpeta no existe")
 			return
 		}
-		a.lib.SetRoot(newRoot)
+		kind := "biblioteca"
+		if b.Kind == "curso" {
+			kind = "curso"
+		}
+		list = append(list, SourceCfg{Path: a.relToBase(abs), Kind: kind})
 	}
+	a.cfg.Sources = list
+	a.saveConfig()
+	srcs := a.sources()
+	a.mu.Unlock()
+	a.lib.SetSources(srcs)
 	a.apiState(w, r)
+}
+
+func (a *App) apiCourseOrder(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		IDs []string `json:"ids"`
+	}
+	readJSON(r, &b)
+	keys := a.lib.SetCourseOrder(b.IDs)
+	a.mu.Lock()
+	a.cfg.Order = keys
+	a.saveConfig()
+	a.mu.Unlock()
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// apiItemOrder guarda el orden manual de lecciones/módulos dentro de una carpeta del curso.
+func (a *App) apiItemOrder(w http.ResponseWriter, r *http.Request) {
+	c, st := a.courseStore(w, r)
+	if st == nil {
+		return
+	}
+	var b struct {
+		Parent string   `json:"parent"`
+		Names  []string `json:"names"`
+		Reset  bool     `json:"reset"`
+	}
+	readJSON(r, &b)
+	parent := b.Parent
+	if b.Reset {
+		parent = "*"
+	}
+	if err := st.SetOrder(parent, b.Names); err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	c.Load()
+	a.apiCourse(w, r)
 }
 
 func (a *App) apiLAN(w http.ResponseWriter, r *http.Request) {

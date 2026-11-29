@@ -55,6 +55,7 @@ type Material struct {
 
 type Item struct {
 	Type     string    `json:"type"` // dir | lesson | material
+	Key      string    `json:"key"`
 	Dir      *Node     `json:"dir,omitempty"`
 	Lesson   *Lesson   `json:"lesson,omitempty"`
 	Material *Material `json:"material,omitempty"`
@@ -69,6 +70,7 @@ type Node struct {
 }
 
 type Course struct {
+	Key    string
 	ID     string
 	Name   string
 	Dir    string
@@ -83,16 +85,26 @@ type Course struct {
 	byRel  map[string]*Lesson
 }
 
+// Source es una carpeta añadida a la app: una "biblioteca" (cada subcarpeta es un curso)
+// o un "curso" suelto.
+type Source struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"` // biblioteca | curso
+	Key  string `json:"key"`  // ruta tal como se guarda en la configuración
+}
+
 type Library struct {
 	mu      sync.RWMutex
-	root    string
+	sources []Source
+	keyOf   func(string) string // ruta absoluta -> clave estable (relativa al pendrive si se puede)
 	courses map[string]*Course
 	order   []*Course
+	custom  []string // orden manual de cursos (claves)
 	err     string
 }
 
-func NewLibrary(root string) *Library {
-	return &Library{root: root, courses: map[string]*Course{}}
+func NewLibrary(sources []Source, custom []string, keyOf func(string) string) *Library {
+	return &Library{sources: sources, custom: custom, keyOf: keyOf, courses: map[string]*Course{}}
 }
 
 func courseID(name string) string {
@@ -104,51 +116,62 @@ func hiddenName(n string) bool {
 	return strings.HasPrefix(n, ".") || ignoredFiles[strings.ToLower(n)]
 }
 
-// Scan recorre la carpeta raíz: cada subcarpeta con vídeos es un curso.
-// Si hay vídeos sueltos en la raíz, la propia raíz cuenta como un curso más.
+// Scan recorre todas las carpetas añadidas. En una biblioteca cada subcarpeta con vídeos es un curso
+// (y si hay vídeos sueltos, la propia carpeta cuenta como un curso más).
 func (l *Library) Scan() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old := l.courses
 	l.courses = map[string]*Course{}
 	l.order = nil
-	l.err = ""
-
-	entries, err := os.ReadDir(l.root)
-	if err != nil {
-		l.err = fmt.Sprintf("No se puede leer la carpeta de cursos %q: %v", l.root, err)
-		return fmt.Errorf("%s", l.err)
-	}
-	looseVideos := false
-	for _, e := range entries {
-		if hiddenName(e.Name()) {
-			continue
+	var errs []string
+	add := func(dir, name string, isRoot bool) {
+		key := l.keyOf(dir)
+		if isRoot {
+			key += "#raiz"
 		}
-		if e.IsDir() {
-			dir := filepath.Join(l.root, e.Name())
-			if !hasVideos(dir, 0) {
-				continue
-			}
-			id := courseID(e.Name())
-			c := old[id]
-			if c == nil {
-				c = &Course{ID: id, Name: e.Name(), Dir: dir}
-			}
-			l.courses[id] = c
-			l.order = append(l.order, c)
-		} else if _, ok := videoExts[strings.ToLower(filepath.Ext(e.Name()))]; ok {
-			looseVideos = true
+		id := courseID(key)
+		if _, dup := l.courses[id]; dup {
+			return
 		}
-	}
-	if looseVideos {
-		c := old["raiz"]
+		c := old[id]
 		if c == nil {
-			c = &Course{ID: "raiz", Name: filepath.Base(l.root), Dir: l.root, IsRoot: true}
+			c = &Course{ID: id, Key: key, Name: name, Dir: dir, IsRoot: isRoot}
 		}
-		l.courses["raiz"] = c
+		l.courses[id] = c
 		l.order = append(l.order, c)
 	}
-	sort.SliceStable(l.order, func(i, j int) bool { return naturalLess(l.order[i].Name, l.order[j].Name) })
+	for _, src := range l.sources {
+		fi, err := os.Stat(src.Path)
+		if err != nil || !fi.IsDir() {
+			errs = append(errs, fmt.Sprintf("No se encuentra la carpeta %q (¿está conectado el disco?)", src.Path))
+			continue
+		}
+		if src.Kind == "curso" {
+			add(src.Path, filepath.Base(src.Path), false)
+			continue
+		}
+		entries, _ := os.ReadDir(src.Path)
+		loose := false
+		for _, e := range entries {
+			if hiddenName(e.Name()) {
+				continue
+			}
+			if e.IsDir() {
+				dir := filepath.Join(src.Path, e.Name())
+				if hasVideos(dir, 0) {
+					add(dir, e.Name(), false)
+				}
+			} else if _, ok := videoExts[strings.ToLower(filepath.Ext(e.Name()))]; ok {
+				loose = true
+			}
+		}
+		if loose {
+			add(src.Path, filepath.Base(src.Path), true)
+		}
+	}
+	l.err = strings.Join(errs, " · ")
+	l.sortCourses()
 	for id, c := range old {
 		if _, ok := l.courses[id]; !ok {
 			c.Close()
@@ -158,6 +181,40 @@ func (l *Library) Scan() error {
 		c.Load()
 	}
 	return nil
+}
+
+// sortCourses aplica el orden manual; los cursos nuevos van al final en orden natural.
+func (l *Library) sortCourses() {
+	pos := map[string]int{}
+	for i, k := range l.custom {
+		pos[k] = i
+	}
+	sort.SliceStable(l.order, func(i, j int) bool {
+		a, b := l.order[i], l.order[j]
+		pa, oka := pos[a.Key]
+		pb, okb := pos[b.Key]
+		if oka && okb {
+			return pa < pb
+		}
+		if oka != okb {
+			return oka
+		}
+		return naturalLess(a.Name, b.Name)
+	})
+}
+
+func (l *Library) SetCourseOrder(ids []string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var keys []string
+	for _, id := range ids {
+		if c := l.courses[id]; c != nil {
+			keys = append(keys, c.Key)
+		}
+	}
+	l.custom = keys
+	l.sortCourses()
+	return keys
 }
 
 func (l *Library) Courses() []*Course {
@@ -172,18 +229,15 @@ func (l *Library) Get(id string) *Course {
 	return l.courses[id]
 }
 
-func (l *Library) Root() string {
+func (l *Library) Sources() []Source {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return l.root
+	return append([]Source(nil), l.sources...)
 }
 
-func (l *Library) SetRoot(root string) error {
-	l.CloseAll()
+func (l *Library) SetSources(src []Source) error {
 	l.mu.Lock()
-	l.root = root
-	l.courses = map[string]*Course{}
-	l.order = nil
+	l.sources = src
 	l.mu.Unlock()
 	return l.Scan()
 }
@@ -226,31 +280,37 @@ func hasVideos(dir string, depth int) bool {
 func (c *Course) Load() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.Tree = scanNode(c.Dir, "", c.Name, !c.IsRoot, 0)
+	if c.store == nil {
+		st, err := OpenStore(c.Dir, c.Name)
+		if err != nil {
+			c.Err = "No se pudo abrir la base de datos del curso (¿pendrive en solo lectura?): " + err.Error()
+		} else {
+			c.store = st
+			c.Err = ""
+		}
+	}
+	var orders map[string]map[string]int
+	if c.store != nil {
+		orders = c.store.Orders()
+	}
+	c.Tree = scanNode(c.Dir, "", c.Name, !c.IsRoot, 0, orders)
 	c.Order = nil
 	flatten(c.Tree, "", &c.Order)
 	c.byRel = map[string]*Lesson{}
 	for _, ls := range c.Order {
 		c.byRel[ls.Rel] = ls
 	}
+	c.ByID = map[int64]*Lesson{}
 	if c.store == nil {
-		st, err := OpenStore(c.Dir, c.Name)
-		if err != nil {
-			c.Err = "No se pudo abrir la base de datos del curso (¿pendrive en solo lectura?): " + err.Error()
-			c.ByID = map[int64]*Lesson{}
-			for i, ls := range c.Order { // ids temporales para poder reproducir igualmente
-				ls.ID = int64(-(i + 1))
-				c.ByID[ls.ID] = ls
-			}
-			return
+		for i, ls := range c.Order { // ids temporales para poder reproducir igualmente
+			ls.ID = int64(-(i + 1))
+			c.ByID[ls.ID] = ls
 		}
-		c.store = st
-		c.Err = ""
+		return
 	}
 	if err := c.store.SyncLessons(c.Order); err != nil {
 		c.Err = "Error sincronizando lecciones: " + err.Error()
 	}
-	c.ByID = map[int64]*Lesson{}
 	for _, ls := range c.Order {
 		c.ByID[ls.ID] = ls
 	}
@@ -292,7 +352,7 @@ func (c *Course) AbsPath(rel string) (string, bool) {
 	return filepath.Join(c.Dir, filepath.FromSlash(strings.TrimPrefix(clean, "/"))), true
 }
 
-func scanNode(abs, rel, name string, recursive bool, depth int) *Node {
+func scanNode(abs, rel, name string, recursive bool, depth int, orders map[string]map[string]int) *Node {
 	n := &Node{Name: name, Rel: rel}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
@@ -315,7 +375,7 @@ func scanNode(abs, rel, name string, recursive bool, depth int) *Node {
 		}
 		if e.IsDir() {
 			if recursive && depth < 12 {
-				child := scanNode(filepath.Join(abs, nm), r, nm, true, depth+1)
+				child := scanNode(filepath.Join(abs, nm), r, nm, true, depth+1, orders)
 				if child.count > 0 {
 					n.Items = append(n.Items, &Item{Type: "dir", Dir: child, sortKey: nm})
 					n.count += child.count
@@ -374,6 +434,20 @@ func scanNode(abs, rel, name string, recursive bool, depth int) *Node {
 		best.item.Lesson.Subs = append(best.item.Lesson.Subs, Sub{Label: label, Lang: lang, Rel: r})
 	}
 	sort.SliceStable(n.Items, func(i, j int) bool { return naturalLess(n.Items[i].sortKey, n.Items[j].sortKey) })
+	// Orden manual (arrastrar y soltar) guardado en la base de datos del curso.
+	if pos := orders[rel]; len(pos) > 0 {
+		sort.SliceStable(n.Items, func(i, j int) bool {
+			pi, oki := pos[n.Items[i].sortKey]
+			pj, okj := pos[n.Items[j].sortKey]
+			if oki && okj {
+				return pi < pj
+			}
+			return oki && !okj
+		})
+	}
+	for _, it := range n.Items {
+		it.Key = it.sortKey
+	}
 	return n
 }
 

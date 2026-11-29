@@ -6,8 +6,12 @@ base de datos SQLite **por curso** guardada junto a sus vídeos.
 
 ## Funciones
 
-- Escaneo recursivo: cada carpeta de `Cursos/` es un curso; las subcarpetas son módulos.
-- Reproductor con velocidad (0,5×–3×), subtítulos `.srt`/`.vtt`, reanudar donde lo dejaste,
+- Varias carpetas de cursos: bibliotecas (cada subcarpeta es un curso) o cursos sueltos.
+  Las subcarpetas de un curso son módulos.
+- Orden manual con arrastrar y soltar (y flechas ↑↓ en táctil) de cursos, módulos y lecciones.
+  El orden de cursos va en `app/config.json`; el de lecciones, en la tabla `item_order` del curso.
+- Escala independiente de interfaz y de texto (por dispositivo).
+- Reproductor con velocidad (pasos de 0,1×: C/Z/X), atajos flotantes sobre el vídeo, subtítulos `.srt`/`.vtt`, reanudar donde lo dejaste,
   pasar a la siguiente lección automáticamente y atajos de teclado.
 - **Notas con tiempo**: guardan el momento exacto; al pulsarlas el vídeo salta ahí.
   Colores, etiquetas y captura de pantalla del vídeo adjunta.
