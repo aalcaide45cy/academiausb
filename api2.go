@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"regexp"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,7 +18,7 @@ func (a *App) routes2(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/cover/{cid}", a.apiCover)
 	mux.HandleFunc("POST /api/cover/{cid}", a.apiSetCover)
 	mux.HandleFunc("GET /api/index", a.apiIndex)
-	mux.HandleFunc("POST /api/color-names", a.apiColorNames)
+	mux.HandleFunc("POST /api/marks", a.apiMarks)
 	mux.HandleFunc("GET /api/convert", a.apiConvertStatus)
 	mux.HandleFunc("POST /api/convert", a.localOnly(a.apiConvert))
 	mux.HandleFunc("POST /api/ffmpeg/download", a.localOnly(a.apiFFmpegDownload))
@@ -244,21 +245,48 @@ func (a *App) apiIndex(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (a *App) apiColorNames(w http.ResponseWriter, r *http.Request) {
-	var b map[string]string
-	readJSON(r, &b)
-	clean := map[string]string{}
-	for _, c := range []string{"amarillo", "rojo", "verde", "azul", "morado"} {
-		if v := strings.TrimSpace(b[c]); v != "" {
-			if len([]rune(v)) > 30 {
-				v = string([]rune(v)[:30])
-			}
-			clean[c] = v
+var reMarkID = regexp.MustCompile(`^[a-z0-9-]{1,24}$`)
+var reHex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// apiMarks guarda la lista de marcas (color/emoji + nombre) de las notas.
+func (a *App) apiMarks(w http.ResponseWriter, r *http.Request) {
+	var in []Mark
+	if err := readJSON(r, &in); err != nil {
+		httpErr(w, 400, "datos no válidos")
+		return
+	}
+	var out []Mark
+	seen := map[string]bool{}
+	for _, m := range in {
+		if !reMarkID.MatchString(m.ID) || seen[m.ID] || len(out) >= 30 {
+			continue
 		}
+		seen[m.ID] = true
+		if !reHex.MatchString(m.Color) {
+			m.Color = "#8a93a6"
+		}
+		m.Name = strings.TrimSpace(m.Name)
+		if r := []rune(m.Name); len(r) > 30 {
+			m.Name = string(r[:30])
+		}
+		if r := []rune(strings.TrimSpace(m.Emoji)); len(r) > 4 {
+			m.Emoji = string(r[:4])
+		} else {
+			m.Emoji = string(r)
+		}
+		if m.Name == "" && m.Emoji == "" {
+			m.Name = "Marca"
+		}
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		out = nil
 	}
 	a.mu.Lock()
-	a.cfg.ColorNames = clean
+	a.cfg.Marks = out
+	a.cfg.ColorNames = nil
+	marks := a.marks()
 	a.saveConfig()
 	a.mu.Unlock()
-	writeJSON(w, map[string]any{"ok": true, "colorNames": clean})
+	writeJSON(w, map[string]any{"ok": true, "marks": marks})
 }

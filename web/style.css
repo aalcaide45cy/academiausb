@@ -215,7 +215,7 @@ main { min-height: calc(100vh - var(--top, 3.125rem)); }
 .course-view.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
 .course-view.side-hidden .sidebar { display: none; }
 @media (max-width: 900px) { .course-view.side-hidden .sidebar { display: flex; } }
-.osd { position: absolute; top: 1rem; left: 50%; transform: translateX(-50%); background: rgba(10,12,18,.78); color: #fff; padding: 0.5rem 1rem; border-radius: 0.5625rem; font-weight: 600; pointer-events: none; z-index: 5; }
+.osd { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: calc(1.25rem * var(--ts)); background: rgba(10,12,18,.78); color: #fff; padding: 0.5rem 1rem; border-radius: 0.5625rem; font-weight: 600; pointer-events: none; z-index: 5; }
 .player-wrap:fullscreen { display: flex; align-items: center; background: #000; }
 .player-wrap:fullscreen video { max-height: 100vh; height: 100%; aspect-ratio: auto; }
 .speed { display: inline-flex; gap: 2px; }
@@ -295,3 +295,23 @@ main { min-height: calc(100vh - var(--top, 3.125rem)); }
 .review-card.colored { border-top-color: var(--nc); }
 .review-card h2 { font-size: calc(1.375rem * var(--ts)); margin-top: 0.25rem; }
 .review-answer { font-size: calc(1.125rem * var(--ts)); white-space: pre-wrap; margin-top: 0.75rem; padding: 1rem; background: var(--surface2); border-radius: 0.5rem; text-align: left; }
+
+/* Marcas con emoji */
+.dot { background: var(--nc, var(--surface2)); display: inline-flex; align-items: center; justify-content: center; font-size: calc(0.75rem * var(--ts)); line-height: 1; }
+.dot.emo { background: color-mix(in srgb, var(--nc) 28%, transparent); border-color: var(--nc); width: 1.6rem; height: 1.6rem; }
+.dot.emo.sel { border-color: var(--text); }
+.cd.emo { background: color-mix(in srgb, var(--nc) 25%, transparent); min-width: auto; height: auto; padding: 0 0.2rem; font-size: calc(0.75rem * var(--ts)); color: var(--text); }
+.marks-ed { display: flex; flex-direction: column; gap: 0.375rem; }
+.mark-row { display: flex; gap: 0.375rem; align-items: center; flex-wrap: wrap; position: relative; }
+.mark-row input[type=color] { width: 2.4rem; height: 2.2rem; padding: 0.125rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); }
+.mark-row .emo-in { width: 3.4rem; text-align: center; }
+.mark-row input[data-f=name] { flex: 1; min-width: 9rem; width: auto; }
+.emo-pick { width: 100%; display: flex; flex-wrap: wrap; gap: 0.125rem; padding: 0.375rem; background: var(--surface2); border-radius: 0.5rem; }
+/* Mini reproductor */
+.mini { position: fixed; right: 1rem; bottom: 1rem; width: min(24rem, calc(100vw - 2rem)); z-index: 60; background: #000; border-radius: 0.75rem; overflow: hidden; box-shadow: 0 0.75rem 2.5rem rgba(0,0,0,.45); }
+.mini-bar { display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.375rem 0.25rem 0.75rem; background: #161a23; color: #fff; }
+.mini-bar .btn { color: #fff; }
+.mini-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(0.8125rem * var(--ts)); }
+.mini .player-wrap video { max-height: 14rem; }
+.mini .key-hints, .mini .next-overlay { display: none !important; }
+body:has(#mini:not(.hidden)) { padding-bottom: 18rem; }

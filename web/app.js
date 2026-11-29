@@ -1,10 +1,18 @@
 'use strict';
 /* AulaPortátil – interfaz web (sin dependencias, funciona sin internet) */
 
-const COLORS = [
-  { k: 'amarillo', n: 'Amarillo' }, { k: 'rojo', n: 'Rojo' }, { k: 'verde', n: 'Verde' },
-  { k: 'azul', n: 'Azul' }, { k: 'morado', n: 'Morado' },
+// Marcas de las notas (color y/o emoji + nombre). Se cargan de la configuración del pendrive.
+let COLORS = [
+  { k: 'amarillo', n: 'Amarillo', c: '#e9b10a', e: '' }, { k: 'rojo', n: 'Rojo', c: '#e5484d', e: '' }, { k: 'verde', n: 'Verde', c: '#30a46c', e: '' },
+  { k: 'azul', n: 'Azul', c: '#3b82f6', e: '' }, { k: 'morado', n: 'Morado', c: '#9b59d0', e: '' },
 ];
+function applyMarks(marks) {
+  if (marks && marks.length) COLORS = marks.map(m => ({ k: m.id, n: m.name, c: m.color, e: m.emoji || '' }));
+  let st = document.getElementById('markVars');
+  if (!st) { st = document.createElement('style'); st.id = 'markVars'; document.head.appendChild(st); }
+  st.textContent = ':root{' + COLORS.map(c => `--c-${c.k}:${c.c};`).join('') + '}';
+}
+applyMarks();
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 const S = {
@@ -104,7 +112,7 @@ async function route() {
   const name = parts[0] || '';
   $$('.topbar nav a').forEach(a => a.classList.toggle('active',
     (a.dataset.nav === 'home' && (name === '' || name === 'curso')) || a.dataset.nav === name));
-  if (name !== 'curso') leaveCourse();
+  if (name !== 'curso' && !$('#miniSlot video') && !minimizePlayer()) leaveCourse();
   $('#toast').classList.add('hidden');
   try {
     if (!S.state) await loadState();
@@ -125,6 +133,7 @@ window.addEventListener('hashchange', route);
 
 async function loadState() {
   S.state = await api('api/state');
+  applyMarks(S.state.marks);
   $('#lanPill').classList.toggle('hidden', !S.state.lan.enabled);
   $('#quitBtn').classList.toggle('hidden', S.state.remote);
   return S.state;
@@ -214,7 +223,27 @@ function courseCard(c) {
 }
 
 /* ---------- Curso ---------- */
+// Al salir de la lección con un vídeo en marcha, el reproductor pasa a una ventanita flotante
+// abajo a la derecha y sigue sonando mientras miras notas, estadísticas, etc.
+function minimizePlayer() {
+  const wrap = $('#playerWrap'), v = $('#video');
+  if (!wrap || !v || !v.getAttribute('src') || v.ended || !S.cid || S.lid == null) return false;
+  if (!store.get('mini', true)) return false;
+  const mini = $('#mini');
+  $('#miniTitle').textContent = (S.byId[S.lid] || {}).name || '';
+  $('#miniSlot').appendChild(wrap);
+  mini.classList.remove('hidden');
+  document.removeEventListener('keydown', onKey, true);
+  return true;
+}
+function closeMini() {
+  const v = $('#mini video');
+  if (v) { saveProgress(true); v.pause(); v.removeAttribute('src'); v.load(); }
+  $('#miniSlot').innerHTML = '';
+  $('#mini').classList.add('hidden');
+}
 function leaveCourse() {
+  closeMini();
   if (S.cid) saveProgress(true);
   clearInterval(S.saveTimer);
   cancelNext();
@@ -223,7 +252,19 @@ function leaveCourse() {
 }
 
 async function showCourse(cid, lid, t) {
-  if (S.cid !== cid || !$('#video')) {
+  const fromMini = S.cid === cid && !!$('#miniSlot video') && !$('.course-view');
+  if (fromMini) {
+    // Volver del mini reproductor: se reconstruye la vista y se reutiliza el mismo vídeo (sigue sonando).
+    renderCourseShell();
+    document.addEventListener('keydown', onKey, true);
+    $('#mini').classList.add('hidden');
+    if (!lid || lid === S.lid) {
+      history.replaceState(null, '', `#/curso/${cid}/${S.lid}`);
+      await selectLesson(S.lid, t, true);
+      return;
+    }
+  }
+  if (S.cid !== cid || !$('.course-view')) {
     leaveCourse();
     const data = await api(`api/courses/${cid}`);
     S.organize = false;
@@ -313,9 +354,13 @@ function renderCourseShell() {
       </div>
     </section>
   </div>`;
+  const kept = $('#miniSlot #playerWrap');
+  if (kept) $('#playerWrap').replaceWith(kept);
   renderTree();
   updateCourseProgress();
   const v = $('#video');
+  if (!v.dataset.bound) {
+  v.dataset.bound = '1';
   v.playbackRate = speed; v.defaultPlaybackRate = speed;
   v.addEventListener('pause', () => saveProgress());
   v.addEventListener('ended', onEnded);
@@ -324,15 +369,17 @@ function renderCourseShell() {
   v.addEventListener('durationchange', renderNoteTrack);
   v.addEventListener('loadedmetadata', () => { const sp = store.get('speed', 1); v.playbackRate = sp; v.defaultPlaybackRate = sp; });
   v.addEventListener('ratechange', () => { if (Math.abs(v.playbackRate - store.get('speed', 1)) > 0.001 && v.readyState > 0) setSpeed(v.playbackRate, true); });
-  $('#spDown').onclick = () => setSpeed(store.get('speed', 1) - 0.1);
-  $('#spUp').onclick = () => setSpeed(store.get('speed', 1) + 0.1);
-  $('#spVal').onclick = () => setSpeed(1);
   const pw = $('#playerWrap'); let idle;
   const wake = () => { pw.classList.add('active'); clearTimeout(idle); idle = setTimeout(() => pw.classList.remove('active'), 2500); };
   pw.addEventListener('mousemove', wake); pw.addEventListener('mouseenter', wake);
   pw.addEventListener('mouseleave', () => { clearTimeout(idle); pw.classList.remove('active'); });
+  }
   // Que ningún botón se quede con el foco: así Espacio e Intro siempre controlan el vídeo.
   $$('.ctrls button, .lesson-bar button').forEach(b => b.addEventListener('click', () => setTimeout(() => b.blur(), 0)));
+  $('#spDown').onclick = () => setSpeed(store.get('speed', 1) - 0.1);
+  $('#spUp').onclick = () => setSpeed(store.get('speed', 1) + 0.1);
+  $('#spVal').onclick = () => setSpeed(1);
+  $('#spVal').textContent = store.get('speed', 1).toFixed(1) + '×';
   $('#prevBtn').onclick = () => goRelative(-1);
   $('#nextBtn').onclick = () => goRelative(1);
   $('#doneBtn').onclick = toggleDone;
@@ -522,7 +569,7 @@ function videoURL(absolute) {
   return u;
 }
 
-async function selectLesson(lid, t) {
+async function selectLesson(lid, t, keepVideo) {
   const l = S.byId[lid];
   if (!l) { toast('Lección no encontrada'); return; }
   if (S.lid && S.lid !== lid) saveProgress(true);
@@ -530,6 +577,9 @@ async function selectLesson(lid, t) {
   S.lid = lid; S.lesson = l; S.composeTime = null; S.editing = null; S.composing = false; S.pendingShot = null;
   S.loopA = null; S.loopB = null; updateLoopBtn(); updateFlagBtns();
   const v = $('#video');
+  if (keepVideo) {
+    if (t != null) v.currentTime = +t;
+  } else {
   $('#videoMsg').classList.add('hidden');
   $$('track', v).forEach(tr => tr.remove());
   v.src = `api/video/${S.cid}/${lid}`;
@@ -548,6 +598,7 @@ async function selectLesson(lid, t) {
     }
     v.play().catch(() => {});
   }, { once: true });
+  }
   $('#lessonTitle').textContent = l.name;
   $('#lessonModule').textContent = l.module || S.course.summary.name;
   document.title = l.name + ' · AulaPortátil';
@@ -679,7 +730,7 @@ function allTags() {
 
 function colorDots(sel, prefix) {
   return `<button class="dot none ${!sel ? 'sel' : ''}" data-${prefix}="" title="Sin color"></button>` +
-    COLORS.map(c => `<button class="dot ${sel === c.k ? 'sel' : ''}" data-${prefix}="${c.k}" title="${esc(colorLabel(c.k))}" style="background:var(--c-${c.k})"></button>`).join('');
+    COLORS.map(c => `<button class="dot ${c.e ? 'emo' : ''} ${sel === c.k ? 'sel' : ''}" data-${prefix}="${c.k}" title="${esc(colorLabel(c.k))}" style="--nc:var(--c-${c.k})">${esc(c.e)}</button>`).join('');
 }
 
 function renderNotes() {
@@ -766,7 +817,7 @@ const colorAttr = c => c ? `class="card item colored" style="--nc:var(--c-${c})"
 // Puntos de color con el número de notas de cada color (temario, tarjetas de curso).
 function colorDots2(colors, withCount) {
   if (!colors) return '';
-  return COLORS.filter(c => colors[c.k]).map(c => `<span class="cd" style="--nc:var(--c-${c.k})" title="${colors[c.k]} nota(s): ${esc(colorLabel(c.k))}">${withCount ? colors[c.k] : ''}</span>`).join('');
+  return COLORS.filter(c => colors[c.k]).map(c => `<span class="cd ${c.e ? 'emo' : ''}" style="--nc:var(--c-${c.k})" title="${colors[c.k]} nota(s): ${esc(colorLabel(c.k))}">${c.e ? esc(c.e) : ''}${withCount ? colors[c.k] : ''}</span>`).join('');
 }
 
 // Marcas de colores en una barra bajo el vídeo: una por nota, en su minuto. Pulsar = saltar ahí.
@@ -1009,7 +1060,7 @@ async function showSearch(q) {
         <input type="search" name="q" placeholder="Buscar texto…" value="${esc(f.q)}">
         <label>Mostrar<select name="tipo"><option value="">Notas y comentarios</option><option value="notas" ${f.tipo === 'notas' ? 'selected' : ''}>Solo notas</option><option value="comentarios" ${f.tipo === 'comentarios' ? 'selected' : ''}>Solo comentarios</option></select></label>
         <label>Curso<select name="curso"><option value="">Todos los cursos</option>${st.courses.map(c => `<option value="${c.id}" ${f.curso === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-        <label>Color<div class="colors" id="sfColors">${colorDots(f.color, 'c')}</div></label>
+        <label>Marca<div class="colors" id="sfColors">${colorDots(f.color, 'c')}</div></label>
         <label>Desde<input type="date" name="desde" value="${esc(f.desde)}"></label>
         <label>Hasta<input type="date" name="hasta" value="${esc(f.hasta)}"></label>
         <label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="captura" value="1" ${f.captura ? 'checked' : ''}> Solo notas con captura</label>
@@ -1236,10 +1287,11 @@ function scaleControls() {
     <div class="row"><button class="btn small" data-scale-reset>Restablecer (100%)</button><small class="muted">Se guarda en este dispositivo.</small></div>`;
 }
 function bindScale(root) {
-  $$('[data-scale]', root).forEach(r => r.oninput = () => {
-    store.set(r.dataset.scale, +r.value);
-    $('#' + r.dataset.scale + 'Val', root).textContent = Math.round(r.value * 100) + '%';
-    applyScale();
+  // Mientras arrastras solo cambia el porcentaje; al soltar se aplica 0,6 s después.
+  let t;
+  $$('[data-scale]', root).forEach(r => {
+    r.oninput = () => { $('#' + r.dataset.scale + 'Val', root).textContent = Math.round(r.value * 100) + '%'; clearTimeout(t); };
+    r.onchange = () => { clearTimeout(t); t = setTimeout(() => { store.set(r.dataset.scale, +r.value); applyScale(); }, 600); };
   });
   $('[data-scale-reset]', root).onclick = () => { store.set('ui', 1); store.set('ts', 1); applyScale(); root.innerHTML = scaleControls(); bindScale(root); };
 }

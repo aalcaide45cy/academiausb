@@ -29,7 +29,8 @@ base de datos SQLite **por curso** guardada junto a sus vídeos.
 - Mover sin perder datos: vídeos/secciones dentro del curso (nombre+tamaño, tamaño, nombre o
   nombre sin extensión), cursos enteros (se buscan por `course_uuid` guardado en su `.curso.db`)
   y vídeos entre cursos (se trasladan notas, comentarios, progreso y estadísticas).
-- Colores con nombre, bucle A‑B, favoritas y «repasar más tarde», estadísticas con racha,
+- Marcas de notas personalizables (color + emoji + texto, hasta 30), mini reproductor que
+  sigue sonando al cambiar de pestaña, bucle A‑B, favoritas y «repasar más tarde», estadísticas con racha,
   modo repaso con tarjetas, buscador rápido Ctrl+K, portadas de curso, conversión a MP4 con
   ffmpeg (descargado a `app/ffmpeg/`).
 - Windows: sin consola, con icono en la bandeja del sistema. Mac: `AulaPortatil.app` sin Terminal.

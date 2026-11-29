@@ -23,7 +23,7 @@ var webFS embed.FS
 
 const (
 	appID       = "aulaportatil"
-	appVersion  = "1.3.0"
+	appVersion  = "1.4.0"
 	defaultPort = 8737
 	defaultLAN  = 8738
 )
@@ -36,7 +36,36 @@ type Config struct {
 	LANPort int    `json:"lanPort"` // puerto para la red local
 	PIN     string `json:"pin"`     // PIN opcional para acceder desde la red
 	Browser string `json:"browser"` // "app" (ventana tipo app) o "normal"
-	ColorNames map[string]string `json:"colorNames"` // nombre de cada color (p. ej. rojo = Importante)
+	ColorNames map[string]string `json:"colorNames,omitempty"` // (v1.3) nombres de los 5 colores
+	Marks      []Mark            `json:"marks,omitempty"`      // marcas de las notas: color o emoji + texto
+}
+
+// Mark es una marca para clasificar notas: un color (y opcionalmente un emoji) con un nombre.
+type Mark struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+	Emoji string `json:"emoji"`
+}
+
+var defaultMarks = []Mark{
+	{"amarillo", "Amarillo", "#e9b10a", ""}, {"rojo", "Rojo", "#e5484d", ""}, {"verde", "Verde", "#30a46c", ""},
+	{"azul", "Azul", "#3b82f6", ""}, {"morado", "Morado", "#9b59d0", ""},
+}
+
+// marks devuelve las marcas configuradas (o las 5 de serie con los nombres antiguos). Llamar con a.mu.
+func (a *App) marks() []Mark {
+	if len(a.cfg.Marks) > 0 {
+		return a.cfg.Marks
+	}
+	out := make([]Mark, len(defaultMarks))
+	copy(out, defaultMarks)
+	for i := range out {
+		if n := a.cfg.ColorNames[out[i].ID]; n != "" {
+			out[i].Name = n
+		}
+	}
+	return out
 }
 
 type SourceCfg struct {

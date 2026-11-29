@@ -273,14 +273,14 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	lan := map[string]any{"enabled": a.lanSrv != nil, "port": a.cfg.LANPort, "urls": a.lanURLs(), "hasPin": a.cfg.PIN != "", "error": a.lanErr}
 	browser := a.cfg.Browser
-	colorNames := a.cfg.ColorNames
+	marks := a.marks()
 	a.mu.Unlock()
 	a.lib.mu.RLock()
 	libErr := a.lib.err
 	a.lib.mu.RUnlock()
 	res := map[string]any{
 		"version": appVersion, "remote": isRemote(r), "courses": list, "lan": lan, "libError": libErr,
-		"os": runtime.GOOS, "browser": browser, "colorNames": colorNames, "ffmpeg": a.ffmpegPath() != "",
+		"os": runtime.GOOS, "browser": browser, "marks": marks, "ffmpeg": a.ffmpegPath() != "",
 	}
 	a.mu.Lock()
 	if a.cfg.PIN != "" {
@@ -870,6 +870,12 @@ func (a *App) apiExport(w http.ResponseWriter, r *http.Request) {
 		cbyL[cm.LessonID] = append(cbyL[cm.LessonID], cm)
 	}
 	baseName := "Notas - " + unsafeFileChars.ReplaceAllString(c.Name, "-")
+	markNames := map[string]string{}
+	a.mu.Lock()
+	for _, m := range a.marks() {
+		markNames[m.ID] = strings.TrimSpace(m.Emoji + " " + m.Name)
+	}
+	a.mu.Unlock()
 	shotDir := baseName + " (capturas)"
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# %s\n\n_Notas y comentarios exportados el %s con AulaPortátil._\n\n", c.Name, time.Now().Format("02/01/2006 15:04"))
@@ -894,7 +900,7 @@ func (a *App) apiExport(w http.ResponseWriter, r *http.Request) {
 					line += "  `#" + strings.Join(n.Tags, "` `#") + "`"
 				}
 				if n.Color != "" {
-					line += " (" + n.Color + ")"
+					line += " (" + markNames[n.Color] + ")"
 				}
 				sb.WriteString(line + "\n")
 				if n.HasShot && save {

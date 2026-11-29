@@ -65,8 +65,11 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    - "Aa" (arriba a la derecha) cambia por separado el tamaño de la interfaz y del texto.
 
 8) OTRAS FUNCIONES
-   - Colores con nombre (Ajustes): p. ej. rojo = Importante. Se ven en el temario, en la barra
+   - Marcas de las notas (Ajustes): crea las que quieras, cada una con color, emoji opcional
+     y tu texto (p. ej. ❗ Importante, ❓ Duda, 💡 Idea). Se ven en el temario, en la barra
      bajo el vídeo, en las tarjetas de curso y en las listas.
+   - Mini reproductor: si cambias de pestaña (Notas, Mi lista, Estadísticas...) el vídeo sigue
+     sonando en pequeño abajo a la derecha. ⤢ vuelve a la lección, ✕ lo cierra.
    - Bucle A-B: tecla A marca el inicio, B el final (B otra vez lo quita).
    - ★ Favoritas y 🕒 Repasar más tarde: botones de la lección; todo junto en "Mi lista".
    - Estadísticas: tiempo de estudio por día y curso, y racha de días seguidos.

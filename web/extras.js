@@ -4,14 +4,17 @@
 
 /* ---------- Colores con nombre ---------- */
 function colorLabel(k) {
-  const names = (S.state && S.state.colorNames) || {};
   const c = COLORS.find(x => x.k === k);
-  return names[k] || (c ? c.n : '');
+  return c ? (c.e ? c.e + ' ' : '') + c.n : '';
 }
 function colorBadge(k) {
-  if (!k) return '';
+  if (!k || !COLORS.find(x => x.k === k)) return '';
   return `<span class="cbadge" style="--nc:var(--c-${k})">${esc(colorLabel(k))}</span>`;
 }
+
+/* ---------- Mini reproductor ---------- */
+$('#miniBack').onclick = () => { if (S.cid && S.lid != null) location.hash = `#/curso/${S.cid}/${S.lid}`; };
+$('#miniClose').onclick = () => { leaveCourse(); };
 function hueOf(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
 function initials(s) { return s.replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '▶'; }
 
@@ -219,19 +222,40 @@ async function refreshConv() {
 function settingsExtras(st) {
   const anchor = $$('.settings .card').find(c => c.querySelector('#scaleBox'));
   if (!anchor) return;
-  const names = st.colorNames || {};
   const card = document.createElement('div');
   card.className = 'card';
-  card.innerHTML = `<h3>Nombres de los colores</h3>
-    <p class="muted">Da un significado a cada color de las notas (por ejemplo rojo = Importante, verde = Repasar). Aparece al crear notas, en los filtros y en las listas.</p>
-    <div class="cname-grid">${COLORS.map(c => `<label><span class="cdot" style="background:var(--c-${c.k});width:14px;height:14px"></span>
-      <input type="text" data-cname="${c.k}" placeholder="${c.n}" value="${esc(names[c.k] || '')}" maxlength="30"></label>`).join('')}</div>
-    <div class="row" style="margin-top:8px"><button class="btn small primary" id="saveCnames">Guardar nombres</button></div>`;
   anchor.after(card);
-  $('#saveCnames').onclick = async () => {
-    const body = {}; $$('[data-cname]').forEach(i => body[i.dataset.cname] = i.value);
-    try { const r = await api('api/color-names', { method: 'POST', body }); S.state.colorNames = r.colorNames; toast('Nombres guardados'); } catch (e) { fail(e); }
+  let marks = COLORS.map(c => ({ id: c.k, name: c.n, color: c.c, emoji: c.e }));
+  const EMOJIS = ['⭐', '❗', '❓', '💡', '✅', '🔥', '📌', '⚠️', '🎯', '🧠', '📝', '🔁', '💬', '🚀', '❤️', '👀'];
+  const draw = () => {
+    card.innerHTML = `<h3>Marcas de las notas</h3>
+      <p class="muted">Cada marca tiene un color, un emoji opcional y el texto que quieras (p. ej. ❗ Importante, ❓ Duda, 💡 Idea). Puedes añadir todas las que necesites. Se ven en el temario, en la barra bajo el vídeo, en las tarjetas y en las listas.</p>
+      <div class="marks-ed">${marks.map((m, i) => `<div class="mark-row">
+        <input type="color" value="${esc(m.color)}" data-i="${i}" data-f="color" title="Color">
+        <input type="text" class="emo-in" value="${esc(m.emoji)}" data-i="${i}" data-f="emoji" placeholder="🙂" maxlength="4" title="Emoji (opcional)">
+        <button class="btn small ghost" data-pick="${i}" title="Elegir emoji">▾</button>
+        <input type="text" value="${esc(m.name)}" data-i="${i}" data-f="name" placeholder="Nombre" maxlength="30">
+        <button class="btn small ghost" data-up="${i}" title="Subir" ${i ? '' : 'disabled'}>↑</button>
+        <button class="btn small ghost danger" data-del="${i}" title="Eliminar">🗑</button>
+        <div class="emo-pick hidden" id="pick${i}">${EMOJIS.map(x => `<button class="btn ghost small" data-set="${i}" data-emo="${x}">${x}</button>`).join('')}<button class="btn ghost small" data-set="${i}" data-emo="">Sin emoji</button></div>
+      </div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><button class="btn small" id="addMark">＋ Añadir marca</button><button class="btn small primary" id="saveMarks">Guardar marcas</button>
+      <small class="muted">En Windows, la tecla Windows + . abre el panel de emojis; en Mac, Ctrl + Cmd + Espacio.</small></div>`;
+    $$('[data-f]', card).forEach(inp => inp.oninput = () => { marks[+inp.dataset.i][inp.dataset.f] = inp.value; });
+    $$('[data-pick]', card).forEach(b => b.onclick = () => $('#pick' + b.dataset.pick).classList.toggle('hidden'));
+    $$('[data-set]', card).forEach(b => b.onclick = () => { marks[+b.dataset.set].emoji = b.dataset.emo; draw(); });
+    $$('[data-del]', card).forEach(b => b.onclick = () => {
+      if (!confirm('¿Eliminar esta marca? Las notas que la usen se quedarán sin marca (no se borran).')) return;
+      marks.splice(+b.dataset.del, 1); draw();
+    });
+    $$('[data-up]', card).forEach(b => b.onclick = () => { const i = +b.dataset.up; [marks[i - 1], marks[i]] = [marks[i], marks[i - 1]]; draw(); });
+    $('#addMark').onclick = () => { marks.push({ id: 'm' + Date.now().toString(36), name: '', color: '#8a93a6', emoji: '' }); draw(); $$('.mark-row input[data-f=name]', card).pop().focus(); };
+    $('#saveMarks').onclick = async () => {
+      try { const r = await api('api/marks', { method: 'POST', body: marks }); S.state.marks = r.marks; applyMarks(r.marks); marks = COLORS.map(c => ({ id: c.k, name: c.n, color: c.c, emoji: c.e })); draw(); toast('Marcas guardadas'); }
+      catch (err) { fail(err); }
+    };
   };
+  draw();
   if (!st.remote) {
     const cv = document.createElement('div');
     cv.className = 'card';
@@ -306,7 +330,7 @@ async function showReview(q) {
     <p class="muted">Tus notas como tarjetas: intenta recordar qué apuntaste en ese momento de la lección y luego dale la vuelta.</p>
     <div class="filters" id="rvF" style="margin-top:12px">
       <select name="curso"><option value="">Todos los cursos</option>${st.courses.map(c => `<option value="${c.id}" ${f.curso === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <select name="color"><option value="">Todos los colores</option>${COLORS.map(c => `<option value="${c.k}" ${f.color === c.k ? 'selected' : ''}>${esc(colorLabel(c.k))}</option>`).join('')}</select>
+      <select name="color"><option value="">Todas las marcas</option>${COLORS.map(c => `<option value="${c.k}" ${f.color === c.k ? 'selected' : ''}>${esc(colorLabel(c.k))}</option>`).join('')}</select>
       ${d.tags.length ? `<select name="etiqueta"><option value="">Todas las etiquetas</option>${d.tags.map(t => `<option ${f.etiqueta === t.tag ? 'selected' : ''}>${esc(t.tag)}</option>`).join('')}</select>` : ''}
       <label class="row" style="gap:6px"><input type="checkbox" name="favorita" value="1" ${f.favorita ? 'checked' : ''}> Solo favoritas</label>
     </div>
