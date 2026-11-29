@@ -7,7 +7,7 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    - Formatea el pendrive en exFAT (funciona en Windows y Mac y admite vídeos de más de 4 GB).
    - Copia TODO el contenido de esta carpeta a la raíz del pendrive.
    - Copia cada curso en su propia carpeta dentro de "Cursos". Dentro puedes usar
-     subcarpetas para los módulos:
+     subcarpetas para los secciones:
         Cursos/
           Fotografía/
             01 Introducción/
@@ -17,10 +17,10 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
             02 Exposición/ ...
 
 2) ABRIR LA APP
-   - Windows: doble clic en "AulaPortatil.exe".
-     Se abre una ventana negra (déjala abierta) y la app en una ventana propia.
+   - Windows: doble clic en "AulaPortatil.exe". Aparece un icono junto al reloj:
+     clic para abrir la ventana; clic derecho para el modo servidor o para Salir.
      Si Windows SmartScreen avisa: "Más información" -> "Ejecutar de todas formas".
-   - Mac: doble clic en "AulaPortatil (Mac).command".
+   - Mac: doble clic en "AulaPortatil.app" (o en "AulaPortatil (Mac).command").
      La primera vez, si macOS lo bloquea: clic derecho -> Abrir -> Abrir.
      Si sigue bloqueado: Ajustes del Sistema -> Privacidad y seguridad -> "Abrir igualmente".
    - Linux: ejecuta "AulaPortatil (Linux).sh".
@@ -30,7 +30,9 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    Cada curso tiene su propia base de datos ".curso.db" dentro de su carpeta (archivo oculto
    en Mac). Ahí están las notas, comentarios, capturas y el progreso. Si conectas el pendrive
    en otro ordenador, la app encuentra esas bases de datos y sigue donde lo dejaste.
-   Si renombras o mueves un vídeo dentro del curso, la app lo reconoce y no pierdes sus notas.
+   Puedes mover o renombrar sin perder nada: vídeos dentro del curso, secciones enteras,
+   la carpeta completa del curso (la app la vuelve a encontrar) e incluso vídeos de un curso
+   a otro (sus notas, comentarios y progreso se trasladan).
    Copias automáticas: carpeta ".curso-backups" de cada curso (se guardan las 15 últimas).
 
 4) iPHONE, iPAD Y APPLE TV (MODO SERVIDOR)
@@ -55,8 +57,20 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    Mayús+N / Mayús+P: lección siguiente / anterior
 
 7) MÁS CURSOS, ORDEN Y TAMAÑO
-   - "＋ Añadir cursos" (en Cursos o en Ajustes) añade más carpetas: una carpeta con varios
-     cursos dentro o un curso suelto. Mejor si están dentro del pendrive.
+   - Jerarquía: Curso › Sección › Lección. "＋ Añadir cursos" añade la carpeta de un curso
+     (sus subcarpetas son secciones). Si una carpeta contiene varios cursos, usa
+     "Esta carpeta contiene varios cursos…". Mejor si están dentro del pendrive.
    - "⇅ Organizar" en la pantalla de cursos ordena los cursos; en el temario de un curso
-     ordena módulos y lecciones. Arrastra o usa las flechas ↑ ↓ (en táctil).
+     ordena secciones y lecciones. Arrastra o usa las flechas ↑ ↓ (en táctil).
    - "Aa" (arriba a la derecha) cambia por separado el tamaño de la interfaz y del texto.
+
+8) OTRAS FUNCIONES
+   - Colores con nombre (Ajustes): p. ej. rojo = Importante. Se ven en el temario, en la barra
+     bajo el vídeo, en las tarjetas de curso y en las listas.
+   - Bucle A-B: tecla A marca el inicio, B el final (B otra vez lo quita).
+   - ★ Favoritas y 🕒 Repasar más tarde: botones de la lección; todo junto en "Mi lista".
+   - Estadísticas: tiempo de estudio por día y curso, y racha de días seguidos.
+   - Repaso: tus notas como tarjetas (Espacio para ver, 1 otra vez, 2 la sabía).
+   - Ctrl+K (o 🔎): buscador rápido de cursos, lecciones y notas.
+   - Convertir a MP4 (Ajustes): descarga ffmpeg una vez al pendrive y convierte MKV/AVI.
+   - Portadas: pon una imagen "portada.jpg" en la carpeta del curso, o se usa un fotograma.

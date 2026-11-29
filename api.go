@@ -67,6 +67,7 @@ func (a *App) handler(remote bool) http.Handler {
 	mux.HandleFunc("GET /api/export/{cid}", a.apiExport)
 	mux.HandleFunc("POST /api/backup", a.apiBackup)
 	mux.HandleFunc("GET /api/qr", a.apiQR)
+	a.routes2(mux)
 	// Solo desde este equipo:
 	mux.HandleFunc("GET /api/browse", a.localOnly(a.apiBrowse))
 	mux.HandleFunc("POST /api/config", a.localOnly(a.apiConfig))
@@ -172,6 +173,9 @@ type courseSummary struct {
 	Comments    int     `json:"comments"`
 	Incompat    int            `json:"incompat"`
 	Colors      map[string]int `json:"colors"`
+	Cover       bool           `json:"cover"`
+	Favorites   int            `json:"favorites"`
+	Review      int            `json:"review"`
 	LastWatched string  `json:"lastWatched"`
 	Resume      *resume `json:"resume"`
 	Next        *resume `json:"next"`
@@ -213,11 +217,18 @@ func summarize(c *Course) courseSummary {
 		if stt.Completed {
 			s.Completed++
 		}
+		if stt.Favorite {
+			s.Favorites++
+		}
+		if stt.Review {
+			s.Review++
+		}
 		if stt.LastWatched != "" && stt.LastWatched > s.LastWatched {
 			s.LastWatched = stt.LastWatched
 			lastIdx = i
 		}
 	}
+	s.Cover = courseCoverFile(c) != "" || (c.Store() != nil && c.Store().HasCover())
 	if s.Total > 0 {
 		s.Percent = float64(s.Completed) * 100 / float64(s.Total)
 	}
@@ -262,13 +273,14 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	lan := map[string]any{"enabled": a.lanSrv != nil, "port": a.cfg.LANPort, "urls": a.lanURLs(), "hasPin": a.cfg.PIN != "", "error": a.lanErr}
 	browser := a.cfg.Browser
+	colorNames := a.cfg.ColorNames
 	a.mu.Unlock()
 	a.lib.mu.RLock()
 	libErr := a.lib.err
 	a.lib.mu.RUnlock()
 	res := map[string]any{
 		"version": appVersion, "remote": isRemote(r), "courses": list, "lan": lan, "libError": libErr,
-		"os": runtime.GOOS, "browser": browser,
+		"os": runtime.GOOS, "browser": browser, "colorNames": colorNames, "ffmpeg": a.ffmpegPath() != "",
 	}
 	a.mu.Lock()
 	if a.cfg.PIN != "" {
@@ -297,10 +309,16 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) apiRescan(w http.ResponseWriter, r *http.Request) {
-	if err := a.lib.Scan(); err != nil {
+	if a.relocateSources() {
+		a.mu.Lock()
+		srcs := a.sources()
+		a.mu.Unlock()
+		a.lib.SetSources(srcs)
+	} else if err := a.lib.Scan(); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
+	a.rememberCourseIDs()
 	a.apiState(w, r)
 }
 
@@ -485,11 +503,12 @@ func (a *App) apiProgress(w http.ResponseWriter, r *http.Request) {
 	if st == nil {
 		return
 	}
-	var body struct{ Position, Duration float64 }
+	var body struct{ Position, Duration, Watched float64 }
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, 400, "datos no válidos")
 		return
 	}
+	st.AddWatch(pathInt(r, "lid"), body.Watched)
 	if err := st.SaveProgress(pathInt(r, "lid"), body.Position, body.Duration); err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -660,6 +679,7 @@ type searchHit struct {
 	Color      string   `json:"color"`
 	Tags       []string `json:"tags"`
 	HasShot    bool     `json:"hasShot"`
+	Favorite   bool     `json:"favorite"`
 	CreatedAt  string   `json:"createdAt"`
 	UpdatedAt  string   `json:"updatedAt"`
 	order      int
@@ -676,6 +696,7 @@ func (a *App) apiSearch(w http.ResponseWriter, r *http.Request) {
 	colorF := q.Get("color")
 	from, to := q.Get("desde"), q.Get("hasta")
 	shotF := q.Get("captura") == "1"
+	favF := q.Get("favorita") == "1"
 	sortBy := q.Get("orden")
 
 	hits := []searchHit{}
@@ -734,6 +755,9 @@ func (a *App) apiSearch(w http.ResponseWriter, r *http.Request) {
 				if shotF && !n.HasShot {
 					continue
 				}
+				if favF && !n.Favorite {
+					continue
+				}
 				if tagF != "" && !contains(n.Tags, tagF) {
 					continue
 				}
@@ -742,10 +766,10 @@ func (a *App) apiSearch(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				hits = append(hits, searchHit{Kind: "nota", CourseID: c.ID, CourseName: c.Name, LessonID: n.LessonID, LessonName: ln, Module: mod, Missing: miss,
-					ID: n.ID, Time: n.Time, Text: n.Text, Color: n.Color, Tags: n.Tags, HasShot: n.HasShot, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, order: o})
+					ID: n.ID, Time: n.Time, Text: n.Text, Color: n.Color, Tags: n.Tags, HasShot: n.HasShot, Favorite: n.Favorite, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, order: o})
 			}
 		}
-		if kind != "notas" && colorF == "" && tagF == "" && !shotF {
+		if kind != "notas" && colorF == "" && tagF == "" && !shotF && !favF {
 			comments, _ := st.Comments(0)
 			for _, cm := range comments {
 				if lessonF != 0 && cm.LessonID != lessonF {
@@ -1068,6 +1092,7 @@ func (a *App) apiSources(w http.ResponseWriter, r *http.Request) {
 	srcs := a.sources()
 	a.mu.Unlock()
 	a.lib.SetSources(srcs)
+	a.rememberCourseIDs()
 	a.apiState(w, r)
 }
 
@@ -1084,7 +1109,7 @@ func (a *App) apiCourseOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-// apiItemOrder guarda el orden manual de lecciones/módulos dentro de una carpeta del curso.
+// apiItemOrder guarda el orden manual de lecciones/secciones dentro de una carpeta del curso.
 func (a *App) apiItemOrder(w http.ResponseWriter, r *http.Request) {
 	c, st := a.courseStore(w, r)
 	if st == nil {

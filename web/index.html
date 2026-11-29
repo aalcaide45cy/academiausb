@@ -20,9 +20,13 @@
   <nav>
     <a href="#/" data-nav="home">Cursos</a>
     <a href="#/buscar" data-nav="buscar">Notas y comentarios</a>
+    <a href="#/lista" data-nav="lista">Mi lista</a>
+    <a href="#/repaso" data-nav="repaso">Repaso</a>
+    <a href="#/estadisticas" data-nav="estadisticas">Estadísticas</a>
     <a href="#/ajustes" data-nav="ajustes">Ajustes</a>
   </nav>
   <span class="lan-pill hidden" id="lanPill" title="Modo servidor activo">● En red</span>
+  <button class="btn ghost small" id="searchBtn" title="Buscador rápido (Ctrl+K)">🔎</button>
   <button class="btn ghost small" id="scaleBtn" title="Tamaño de la interfaz y del texto">Aa</button>
   <button class="btn ghost small" id="quitBtn" title="Cerrar la app">Salir</button>
 </header>
@@ -30,5 +34,6 @@
 <div id="toast" class="toast hidden"></div>
 <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
 <script src="app.js"></script>
+<script src="extras.js"></script>
 </body>
 </html>

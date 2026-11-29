@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path"
@@ -16,6 +18,8 @@ import (
 
 // Store es la base de datos SQLite de un curso, guardada junto a sus vídeos (.curso.db).
 type Store struct {
+	UUID       string // identificador único del curso (sirve para encontrarlo si se mueve)
+	NewLessons []int64 // lecciones creadas en el último escaneo (posibles movidas desde otro curso)
 	db         *sql.DB
 	dir        string
 	path       string
@@ -85,6 +89,10 @@ func OpenStore(dir, name string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, dir: dir, path: p}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if !existed {
 		db.Exec(`INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?),('course_name',?),('created_at',?),('app',?)`,
 			schemaVersion, name, now(), appID+" "+appVersion)
@@ -186,6 +194,7 @@ func (s *Store) SyncLessons(found []*Lesson) error {
 		return err
 	}
 	defer tx.Rollback()
+	s.NewLessons = nil
 	var pending []*Lesson
 	for _, ls := range found {
 		if r, ok := byRel[ls.Rel]; ok {
@@ -230,6 +239,10 @@ func (s *Store) SyncLessons(found []*Lesson) error {
 		if r == nil {
 			r = pick(ls, func(r *row) bool { return foldText(r.fn) == foldText(fn) })
 		}
+		if r == nil { // mismo nombre con otra extensión (p. ej. convertido de .mkv a .mp4)
+			stem := foldText(strings.TrimSuffix(fn, path.Ext(fn)))
+			r = pick(ls, func(r *row) bool { return foldText(strings.TrimSuffix(r.fn, path.Ext(r.fn))) == stem })
+		}
 		if r != nil {
 			r.matched = true
 			ls.ID = r.id
@@ -243,6 +256,7 @@ func (s *Store) SyncLessons(found []*Lesson) error {
 			return err
 		}
 		ls.ID, _ = res.LastInsertId()
+		s.NewLessons = append(s.NewLessons, ls.ID)
 	}
 	for _, r := range unmatched() {
 		tx.Exec(`UPDATE lessons SET missing=1 WHERE id=? AND missing=0`, r.id)
@@ -258,20 +272,23 @@ type LessonState struct {
 	Notes       int     `json:"notes"`
 	Comments    int            `json:"comments"`
 	Colors      map[string]int `json:"colors"` // notas por color
+	Favorite    bool           `json:"favorite"`
+	Review      bool           `json:"review"`
 }
 
 func (s *Store) States() map[int64]*LessonState {
 	out := map[int64]*LessonState{}
-	rows, err := s.db.Query(`SELECT id, duration, position, completed, COALESCE(last_watched,'') FROM lessons`)
+	rows, err := s.db.Query(`SELECT id, duration, position, completed, COALESCE(last_watched,''), favorite, review FROM lessons`)
 	if err != nil {
 		return out
 	}
 	for rows.Next() {
 		var id int64
 		st := &LessonState{}
-		var comp int
-		rows.Scan(&id, &st.Duration, &st.Position, &comp, &st.LastWatched)
+		var comp, fav, rev int
+		rows.Scan(&id, &st.Duration, &st.Position, &comp, &st.LastWatched, &fav, &rev)
 		st.Completed = comp != 0
+		st.Favorite, st.Review = fav != 0, rev != 0
 		out[id] = st
 	}
 	rows.Close()
@@ -312,6 +329,215 @@ func (s *Store) States() map[int64]*LessonState {
 	return out
 }
 
+// migrate añade columnas y tablas de versiones nuevas sin tocar los datos existentes.
+func (s *Store) migrate() error {
+	has := func(table, col string) bool {
+		rows, err := s.db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+		if err != nil {
+			return false
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			rows.Scan(&n)
+			if n == col {
+				return true
+			}
+		}
+		return false
+	}
+	alters := []struct{ t, c, def string }{
+		{"lessons", "favorite", "INTEGER NOT NULL DEFAULT 0"},
+		{"lessons", "review", "INTEGER NOT NULL DEFAULT 0"},
+		{"notes", "favorite", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, a := range alters {
+		if !has(a.t, a.c) {
+			if _, err := s.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", a.t, a.c, a.def)); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := s.db.Exec(`
+CREATE TABLE IF NOT EXISTS watch_log(day TEXT NOT NULL, lesson_id INTEGER NOT NULL, seconds REAL NOT NULL DEFAULT 0, PRIMARY KEY(day, lesson_id));
+CREATE TABLE IF NOT EXISTS cover(id INTEGER PRIMARY KEY CHECK(id = 1), data BLOB);`); err != nil {
+		return err
+	}
+	s.db.QueryRow(`SELECT value FROM meta WHERE key='course_uuid'`).Scan(&s.UUID)
+	if s.UUID == "" {
+		b := make([]byte, 12)
+		rand.Read(b)
+		s.UUID = hex.EncodeToString(b)
+		s.db.Exec(`INSERT OR REPLACE INTO meta(key,value) VALUES('course_uuid',?)`, s.UUID)
+	}
+	s.db.Exec(`INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version','2')`)
+	return nil
+}
+
+// ReadCourseUUID lee el identificador de un .curso.db sin abrirlo para escribir.
+func ReadCourseUUID(dbPath string) string {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+	var u string
+	db.QueryRow(`SELECT value FROM meta WHERE key='course_uuid'`).Scan(&u)
+	return u
+}
+
+func (s *Store) SetFlags(id int64, fav, rev *bool) error {
+	if fav != nil {
+		s.db.Exec(`UPDATE lessons SET favorite=? WHERE id=?`, b2i(*fav), id)
+	}
+	if rev != nil {
+		s.db.Exec(`UPDATE lessons SET review=? WHERE id=?`, b2i(*rev), id)
+	}
+	s.touch()
+	return nil
+}
+
+func (s *Store) SetNoteFavorite(id int64, fav bool) error {
+	_, err := s.db.Exec(`UPDATE notes SET favorite=? WHERE id=?`, b2i(fav), id)
+	s.touch()
+	return err
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// AddWatch suma segundos vistos hoy (para las estadísticas).
+func (s *Store) AddWatch(id int64, secs float64) {
+	if secs <= 0 || secs > 600 {
+		return
+	}
+	day := time.Now().Format("2006-01-02")
+	s.db.Exec(`INSERT INTO watch_log(day, lesson_id, seconds) VALUES(?,?,?) ON CONFLICT(day, lesson_id) DO UPDATE SET seconds = seconds + excluded.seconds`, day, id, secs)
+}
+
+// WatchByDay: segundos vistos por día.
+func (s *Store) WatchByDay() map[string]float64 {
+	out := map[string]float64{}
+	rows, err := s.db.Query(`SELECT day, SUM(seconds) FROM watch_log GROUP BY day`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var v float64
+		rows.Scan(&d, &v)
+		out[d] = v
+	}
+	return out
+}
+
+func (s *Store) Cover() []byte {
+	var b []byte
+	s.db.QueryRow(`SELECT data FROM cover WHERE id=1`).Scan(&b)
+	return b
+}
+
+func (s *Store) HasCover() bool {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM cover WHERE id=1 AND data IS NOT NULL`).Scan(&n)
+	return n > 0
+}
+
+func (s *Store) SetCover(b []byte) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO cover(id, data) VALUES(1, ?)`, b)
+	s.touch()
+	return err
+}
+
+type missingLesson struct {
+	ID   int64
+	Name string
+	Size int64
+}
+
+func (s *Store) missingDetailed() []missingLesson {
+	var out []missingLesson
+	rows, err := s.db.Query(`SELECT id, file_name, size FROM lessons WHERE missing=1`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m missingLesson
+		rows.Scan(&m.ID, &m.Name, &m.Size)
+		out = append(out, m)
+	}
+	return out
+}
+
+// TransferLesson mueve progreso, notas, comentarios y estadísticas de una lección
+// que desapareció de este curso a la lección equivalente de otro curso (vídeo movido entre cursos).
+func (s *Store) TransferLesson(fromID int64, dst *Store, toID int64) error {
+	var dur, pos float64
+	var comp, fav, rev int
+	var lw sql.NullString
+	if err := s.db.QueryRow(`SELECT duration, position, completed, last_watched, favorite, review FROM lessons WHERE id=?`, fromID).
+		Scan(&dur, &pos, &comp, &lw, &fav, &rev); err != nil {
+		return err
+	}
+	tx, err := dst.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	tx.Exec(`UPDATE lessons SET duration=?, position=?, completed=?, last_watched=?, favorite=?, review=? WHERE id=?`, dur, pos, comp, lw, fav, rev, toID)
+	rows, err := s.db.Query(`SELECT time_sec, text, color, tags, screenshot, favorite, created_at, updated_at FROM notes WHERE lesson_id=?`, fromID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var t float64
+		var text, color, tags, ca, ua string
+		var shot []byte
+		var nf int
+		rows.Scan(&t, &text, &color, &tags, &shot, &nf, &ca, &ua)
+		var shotArg any
+		if len(shot) > 0 {
+			shotArg = shot
+		}
+		tx.Exec(`INSERT INTO notes(lesson_id, time_sec, text, color, tags, screenshot, favorite, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`, toID, t, text, color, tags, shotArg, nf, ca, ua)
+	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT text, created_at, updated_at FROM comments WHERE lesson_id=?`, fromID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var text, ca, ua string
+		rows.Scan(&text, &ca, &ua)
+		tx.Exec(`INSERT INTO comments(lesson_id, text, created_at, updated_at) VALUES(?,?,?,?)`, toID, text, ca, ua)
+	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT day, seconds FROM watch_log WHERE lesson_id=?`, fromID)
+	if err == nil {
+		for rows.Next() {
+			var d string
+			var v float64
+			rows.Scan(&d, &v)
+			tx.Exec(`INSERT INTO watch_log(day, lesson_id, seconds) VALUES(?,?,?) ON CONFLICT(day, lesson_id) DO UPDATE SET seconds = seconds + excluded.seconds`, d, toID, v)
+		}
+		rows.Close()
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	dst.touch()
+	s.db.Exec(`DELETE FROM watch_log WHERE lesson_id=?`, fromID)
+	s.db.Exec(`DELETE FROM lessons WHERE id=?`, fromID)
+	s.touch()
+	return nil
+}
+
 func (s *Store) SaveProgress(id int64, pos, dur float64) error {
 	_, err := s.db.Exec(`UPDATE lessons SET position=?, duration=CASE WHEN ?>0 THEN ? ELSE duration END, last_watched=?,
 		completed=CASE WHEN ?>0 AND ?>=?*0.92 THEN 1 ELSE completed END WHERE id=?`,
@@ -344,6 +570,7 @@ type Note struct {
 	Color     string   `json:"color"`
 	Tags      []string `json:"tags"`
 	HasShot   bool     `json:"hasShot"`
+	Favorite  bool     `json:"favorite"`
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 }
@@ -371,7 +598,7 @@ func splitTags(s string) []string {
 }
 
 func (s *Store) Notes(lessonID int64) ([]Note, error) {
-	q := `SELECT id, lesson_id, time_sec, text, color, tags, screenshot IS NOT NULL, created_at, updated_at FROM notes`
+	q := `SELECT id, lesson_id, time_sec, text, color, tags, screenshot IS NOT NULL, favorite, created_at, updated_at FROM notes`
 	var rows *sql.Rows
 	var err error
 	if lessonID != 0 {
@@ -387,7 +614,9 @@ func (s *Store) Notes(lessonID int64) ([]Note, error) {
 	for rows.Next() {
 		var n Note
 		var tags string
-		rows.Scan(&n.ID, &n.LessonID, &n.Time, &n.Text, &n.Color, &tags, &n.HasShot, &n.CreatedAt, &n.UpdatedAt)
+		var fav int
+		rows.Scan(&n.ID, &n.LessonID, &n.Time, &n.Text, &n.Color, &tags, &n.HasShot, &fav, &n.CreatedAt, &n.UpdatedAt)
+		n.Favorite = fav != 0
 		n.Tags = splitTags(tags)
 		out = append(out, n)
 	}

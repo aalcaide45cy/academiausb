@@ -12,11 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -25,7 +23,7 @@ var webFS embed.FS
 
 const (
 	appID       = "aulaportatil"
-	appVersion  = "1.2.0"
+	appVersion  = "1.3.0"
 	defaultPort = 8737
 	defaultLAN  = 8738
 )
@@ -38,11 +36,13 @@ type Config struct {
 	LANPort int    `json:"lanPort"` // puerto para la red local
 	PIN     string `json:"pin"`     // PIN opcional para acceder desde la red
 	Browser string `json:"browser"` // "app" (ventana tipo app) o "normal"
+	ColorNames map[string]string `json:"colorNames"` // nombre de cada color (p. ej. rojo = Importante)
 }
 
 type SourceCfg struct {
 	Path string `json:"path"` // relativa al pendrive si está dentro de él
 	Kind string `json:"kind"` // biblioteca | curso
+	ID   string `json:"id,omitempty"` // identificador del curso (para encontrarlo si se mueve)
 }
 
 type App struct {
@@ -89,6 +89,7 @@ func main() {
 		return
 	}
 
+	app.relocateSources()
 	srcs := app.sources()
 	fmt.Println("==============================================")
 	fmt.Println(" AulaPortatil", appVersion)
@@ -100,11 +101,11 @@ func main() {
 	if err := app.lib.Scan(); err != nil {
 		fmt.Println("Aviso:", err)
 	}
+	app.rememberCourseIDs()
 
 	ln, port, err := listenLocal(*flagPort)
 	if err != nil {
-		fmt.Println("No se pudo abrir el puerto local:", err)
-		waitKey()
+		messageBox("No se pudo abrir AulaPortátil (puerto ocupado): " + err.Error())
 		os.Exit(1)
 	}
 	app.localURL = fmt.Sprintf("http://127.0.0.1:%d/", port)
@@ -128,10 +129,20 @@ func main() {
 
 	go app.lib.BackupLoop()
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
-	app.shutdown()
+	runUI(app)
+}
+
+func (a *App) lanOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lanSrv != nil
+}
+
+func (a *App) setLANCfg(on bool) {
+	a.mu.Lock()
+	a.cfg.LAN = on
+	a.saveConfig()
+	a.mu.Unlock()
 }
 
 func (a *App) shutdown() {

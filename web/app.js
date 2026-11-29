@@ -111,6 +111,9 @@ async function route() {
     if (name === 'curso') return await showCourse(parts[1], parts[2] ? +parts[2] : null, q.get('t'));
     if (name === 'buscar') return await showSearch(q);
     if (name === 'ajustes') return await showSettings();
+    if (name === 'lista') return await showLists();
+    if (name === 'estadisticas') return await showStats();
+    if (name === 'repaso') return await showReview(q);
     if (name === 'imprimir') return await showPrint(parts[1], q);
     await showHome();
   } catch (e) {
@@ -170,7 +173,7 @@ async function showHome() {
   if (!courses.length) {
     html += `<div class="card empty"><h3>No hay cursos todavía</h3>
       <p>Copia cada curso en su propia carpeta dentro de<br><span class="path" style="display:inline-block;margin-top:6px">${esc(st.root || 'la carpeta de cursos')}</span></p>
-      <p>Dentro puedes usar subcarpetas para los módulos. Después pulsa <b>Reescanear</b>.</p>
+      <p>Dentro puedes usar subcarpetas para los secciones. Después pulsa <b>Reescanear</b>.</p>
       <button class="btn primary" id="rescanBtn">Reescanear</button></div>`;
   } else {
     html += `<div class="grid sortable ${S.homeOrganize ? 'organizing' : ''}" id="courseGrid">` + courses.map(courseCard).join('') + `</div>
@@ -179,6 +182,7 @@ async function showHome() {
   }
   html += `</div>`;
   $('#view').innerHTML = html;
+  homeExtras(st);
   const ac = $('#addCourses'); if (ac) ac.onclick = () => browseFolder(st.base);
   const oc = $('#orgCourses'); if (oc) oc.onclick = () => { S.homeOrganize = !S.homeOrganize; showHome(); };
   if (S.homeOrganize && $('#courseGrid')) makeSortable($('#courseGrid'), async c => {
@@ -193,6 +197,7 @@ function courseCard(c) {
   const done = c.total > 0 && c.completed === c.total;
   const org = S.homeOrganize;
   return `<div class="card course-card ${org ? 'sort-item' : ''}" ${org ? `draggable="true" data-key="${c.id}"` : ''}>
+    <a class="cover" href="#/curso/${c.id}" style="--h:${hueOf(c.name)}">${c.cover ? `<img src="api/cover/${c.id}?v=${Date.now() >> 16}" alt="" loading="lazy">` : `<span>${esc(initials(c.name))}</span>`}</a>
     ${org ? `<div class="card-mv"><span class="grip muted">⠿</span><span style="flex:1"></span><button class="btn small mv" data-move="-1" title="Subir">↑</button><button class="btn small mv" data-move="1" title="Bajar">↓</button></div>` : ''}
     <h3>${esc(c.name)}</h3>
     <div class="progress"><span style="width:${c.percent.toFixed(1)}%"></span></div>
@@ -261,7 +266,7 @@ function renderCourseShell() {
             <a href="#/imprimir/${c.summary.id}">PDF / imprimir</a>
           </div></div>
         <a class="btn small" href="#/buscar?curso=${c.summary.id}">🔎 Notas del curso</a>
-        <button class="btn small" id="orgTree" title="Ordenar lecciones y módulos">⇅ Organizar</button>
+        <button class="btn small" id="orgTree" title="Ordenar lecciones y secciones">⇅ Organizar</button>
         <button class="btn small ghost" id="resetProg" title="Reiniciar progreso: marcar todo como no visto">↺</button>
       </div>
     </aside>
@@ -285,6 +290,9 @@ function renderCourseShell() {
           <button class="btn small" id="prevBtn" title="Lección anterior">⏮</button>
           <button class="btn small" id="nextBtn" title="Lección siguiente (Mayús+N)">⏭</button>
           <span class="speed"><button class="btn small" id="spDown" title="Más lento (Z)">−</button><button class="btn small" id="spVal" title="Velocidad. Pulsa para volver a 1× (X)">${speed.toFixed(1)}×</button><button class="btn small" id="spUp" title="Más rápido (C)">+</button></span>
+          <button class="btn small" id="loopBtn" title="Bucle A‑B: tecla A marca el inicio, B el final; B otra vez lo quita">A‑B</button>
+          <button class="btn small" id="favBtn" title="Lección favorita">☆</button>
+          <button class="btn small" id="revBtn" title="Repasar más tarde">🕒</button>
           <button class="btn small" id="doneBtn">✓ Completada</button>
           <button class="btn small" id="shotBtn" title="Nota con captura de pantalla">📷</button>
           <div class="menu"><button class="btn small" data-menu="moreMenu">⋯</button>
@@ -294,6 +302,7 @@ function renderCourseShell() {
               <a id="vlcLink" href="#">Abrir en VLC (iPhone/iPad)</a>
               <a id="dlLink" href="#">Descargar vídeo</a>
               <button id="restartBtn">Empezar la lección desde el principio</button>
+              <button id="coverBtn">Usar este fotograma como portada del curso</button>
               <button id="keysBtn">Atajos de teclado</button>
             </div></div>
         </div>
@@ -311,7 +320,7 @@ function renderCourseShell() {
   v.addEventListener('pause', () => saveProgress());
   v.addEventListener('ended', onEnded);
   v.addEventListener('error', onVideoError);
-  v.addEventListener('timeupdate', () => { const c = $('#liveTime'); if (c) c.textContent = fmtTime(v.currentTime); });
+  v.addEventListener('timeupdate', () => { const c = $('#liveTime'); if (c) c.textContent = fmtTime(v.currentTime); onTick(v); });
   v.addEventListener('durationchange', renderNoteTrack);
   v.addEventListener('loadedmetadata', () => { const sp = store.get('speed', 1); v.playbackRate = sp; v.defaultPlaybackRate = sp; });
   v.addEventListener('ratechange', () => { if (Math.abs(v.playbackRate - store.get('speed', 1)) > 0.001 && v.readyState > 0) setSpeed(v.playbackRate, true); });
@@ -330,6 +339,11 @@ function renderCourseShell() {
   $('#shotBtn').onclick = () => { switchTab('notas'); startNote(true); };
   $('#restartBtn').onclick = () => { v.currentTime = 0; v.play(); closeMenus(); };
   $('#keysBtn').onclick = () => { closeMenus(); showKeys(); };
+  $('#coverBtn').onclick = () => { closeMenus(); setCoverFromVideo(false); };
+  $('#favBtn').onclick = () => toggleFlag('favorite');
+  $('#revBtn').onclick = () => toggleFlag('review');
+  $('#loopBtn').onclick = () => { if (S.loopB != null) clearLoop(); else if (S.loopA == null) setLoopA(); else setLoopB(); };
+  setupCourseExtras();
   $('#copyLink').onclick = () => { copyText(videoURL(true)); closeMenus(); };
   $('#autoNext').onclick = () => { store.set('autonext', !store.get('autonext', true)); updateAutoNext(); };
   updateAutoNext();
@@ -463,7 +477,7 @@ function renderTree(filter = '') {
         const notes = (l.state.notes ? `<span title="notas">📝${l.state.notes}</span>` : '') + colorDots2(l.state.colors);
         const com = l.state.comments ? `<span title="comentarios">💬${l.state.comments}</span>` : '';
         const warn = l.compat !== 'ok' ? `<span title="${esc(compatMsg(l))}">⚠</span>` : '';
-        const subs = l.subs && l.subs.length ? `<span title="Tiene subtítulos">CC</span>` : '';
+        const subs = (l.subs && l.subs.length ? `<span title="Tiene subtítulos">CC</span>` : '') + (l.state.favorite ? '<span title="Favorita" class="fav-on">★</span>' : '') + (l.state.review ? '<span title="Repasar más tarde">🕒</span>' : '');
         html += `<a class="lesson-row ${l.id === S.lid ? 'active' : ''} ${l.state.completed ? 'done' : ''}" data-lid="${l.id}" href="#/curso/${S.cid}/${l.id}">
           <span class="ck">${lessonIcon(l)}</span><span class="ln">${esc(l.name)}</span><span class="meta">${subs}${notes}${com}${warn}</span></a>`;
       } else if (it.type === 'material' && !f) {
@@ -514,6 +528,7 @@ async function selectLesson(lid, t) {
   if (S.lid && S.lid !== lid) saveProgress(true);
   cancelNext();
   S.lid = lid; S.lesson = l; S.composeTime = null; S.editing = null; S.composing = false; S.pendingShot = null;
+  S.loopA = null; S.loopB = null; updateLoopBtn(); updateFlagBtns();
   const v = $('#video');
   $('#videoMsg').classList.add('hidden');
   $$('track', v).forEach(tr => tr.remove());
@@ -582,7 +597,8 @@ async function toggleDone() {
 function saveProgress(beacon) {
   const v = $('#video'), l = S.byId[S.lid];
   if (!v || !l || l.id < 0 || !v.duration || isNaN(v.duration)) return;
-  const body = { position: v.currentTime, duration: v.duration };
+  const body = { position: v.currentTime, duration: v.duration, watched: S.watchAcc || 0 };
+  S.watchAcc = 0;
   l.state.position = v.currentTime; l.state.duration = v.duration;
   const wasDone = l.state.completed;
   if (v.duration && v.currentTime >= v.duration * 0.92) l.state.completed = true;
@@ -629,7 +645,8 @@ function onVideoError() {
     <div>Para convertirlo puedes usar HandBrake (gratis) o ffmpeg:</div>
     <code>ffmpeg -i "${esc(name)}" -c:v libx264 -crf 20 -c:a aac "${esc(out)}"</code>
     <div class="row" style="justify-content:center"><a class="btn small" href="api/video/${S.cid}/${l.id}?descargar=1">Descargar el archivo</a>
-    <button class="btn small" onclick="copyText(videoURL(true))">Copiar enlace para VLC</button></div>`;
+    <button class="btn small" onclick="copyText(videoURL(true))">Copiar enlace para VLC</button>
+    ${S.state.remote ? '' : `<button class="btn small primary" onclick="convertLessons([${l.id}])">Convertir a MP4 desde la app</button>`}</div>`;
   m.classList.remove('hidden');
 }
 
@@ -662,7 +679,7 @@ function allTags() {
 
 function colorDots(sel, prefix) {
   return `<button class="dot none ${!sel ? 'sel' : ''}" data-${prefix}="" title="Sin color"></button>` +
-    COLORS.map(c => `<button class="dot ${sel === c.k ? 'sel' : ''}" data-${prefix}="${c.k}" title="${c.n}" style="background:var(--c-${c.k})"></button>`).join('');
+    COLORS.map(c => `<button class="dot ${sel === c.k ? 'sel' : ''}" data-${prefix}="${c.k}" title="${esc(colorLabel(c.k))}" style="background:var(--c-${c.k})"></button>`).join('');
 }
 
 function renderNotes() {
@@ -692,6 +709,7 @@ function renderNotes() {
       <textarea id="noteText" placeholder="Escribe tu nota…">${ed ? esc(ed.text) : ''}</textarea>
       <div class="compose-row">
         <div class="colors" id="noteColors">${colorDots(ed ? ed.color : S.composeColor, 'c')}</div>
+        <span class="muted color-name" id="colorName">${esc((ed ? ed.color : S.composeColor) ? colorLabel(ed ? ed.color : S.composeColor) : '')}</span>
         <input type="text" id="noteTags" list="tagList" placeholder="Etiquetas, separadas por comas" value="${ed ? esc(ed.tags.join(', ')) : ''}">
         <datalist id="tagList">${tags.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
       </div>
@@ -717,7 +735,7 @@ function renderNotes() {
     $('#addShotBtn').onclick = () => startNote(true);
   } else {
     $('.compose', body).addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.stopPropagation(); saveNote(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !['saveNote', 'cancelNote'].includes(e.target.id)) { e.preventDefault(); e.stopPropagation(); saveNote(); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelNote(); }
     });
     $('#composeTime').onclick = () => {
@@ -728,6 +746,8 @@ function renderNotes() {
     $$('#noteColors .dot').forEach(d => d.onclick = () => {
       if (ed) ed.color = d.dataset.c; else S.composeColor = d.dataset.c;
       $$('#noteColors .dot').forEach(x => x.classList.toggle('sel', x === d));
+      $('#colorName').textContent = d.dataset.c ? colorLabel(d.dataset.c) : '';
+      $('#noteText').focus();
     });
     $('#saveNote').onclick = saveNote;
     $('#cancelNote').onclick = cancelNote;
@@ -746,7 +766,7 @@ const colorAttr = c => c ? `class="card item colored" style="--nc:var(--c-${c})"
 // Puntos de color con el número de notas de cada color (temario, tarjetas de curso).
 function colorDots2(colors, withCount) {
   if (!colors) return '';
-  return COLORS.filter(c => colors[c.k]).map(c => `<span class="cd" style="--nc:var(--c-${c.k})" title="${colors[c.k]} nota(s) ${c.n.toLowerCase()}">${withCount ? colors[c.k] : ''}</span>`).join('');
+  return COLORS.filter(c => colors[c.k]).map(c => `<span class="cd" style="--nc:var(--c-${c.k})" title="${colors[c.k]} nota(s): ${esc(colorLabel(c.k))}">${withCount ? colors[c.k] : ''}</span>`).join('');
 }
 
 // Marcas de colores en una barra bajo el vídeo: una por nota, en su minuto. Pulsar = saltar ahí.
@@ -767,10 +787,10 @@ function noteItem(n) {
     <div class="body">
       <div class="text">${richText(n.text) || '<span class="muted">(sin texto)</span>'}</div>
       ${n.hasShot ? `<img class="shot" loading="lazy" src="api/shot/${S.cid}/${n.id}?v=${esc(n.updatedAt)}" data-img alt="captura">` : ''}
-      <div class="meta">${n.tags.map(t => `<span class="tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}
+      <div class="meta">${colorBadge(n.color)}${n.tags.map(t => `<span class="tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join('')}
         <span title="${esc(fmtDate(n.createdAt))}">${relDate(n.createdAt)}</span>${n.updatedAt !== n.createdAt ? '<span>· editada</span>' : ''}</div>
     </div>
-    <div class="acts"><button class="btn ghost small" data-edit-note="${n.id}" title="Editar">✎</button><button class="btn ghost small danger" data-del-note="${n.id}" title="Borrar">🗑</button></div>
+    <div class="acts"><button class="btn ghost small ${n.favorite ? 'fav-on' : ''}" data-fav-note="${n.id}" data-fav="${n.favorite ? 0 : 1}" title="${n.favorite ? 'Quitar de favoritas' : 'Marcar como favorita'}">${n.favorite ? '★' : '☆'}</button><button class="btn ghost small" data-edit-note="${n.id}" title="Editar">✎</button><button class="btn ghost small danger" data-del-note="${n.id}" title="Borrar">🗑</button></div>
   </div>`;
 }
 
@@ -778,6 +798,9 @@ function bindItemActions(root) {
   $$('[data-seek]', root).forEach(b => b.onclick = () => { const v = $('#video'); v.currentTime = +b.dataset.seek; v.play().catch(() => {}); window.scrollTo({ top: 0, behavior: 'smooth' }); $('.main-col').scrollTo({ top: 0, behavior: 'smooth' }); });
   $$('[data-img]', root).forEach(i => i.onclick = () => showImage(i.src));
   $$('[data-tag]', root).forEach(t => t.onclick = () => { S.noteFilter.tag = t.dataset.tag; renderNotes(); });
+  $$('[data-fav-note]', root).forEach(b => b.onclick = async () => {
+    try { await api(`api/notefav/${S.cid}/${b.dataset.favNote}`, { method: 'POST', body: { favorite: b.dataset.fav === '1' } }); await loadLessonData(); } catch (e) { fail(e); }
+  });
   $$('[data-edit-note]', root).forEach(b => b.onclick = () => { S.editing = { kind: 'nota', id: +b.dataset.editNote }; renderNotes(); $('#noteText').focus(); $('#tabBody').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   $$('[data-del-note]', root).forEach(b => b.onclick = async () => {
     if (!confirm('¿Borrar esta nota?')) return;
@@ -905,6 +928,7 @@ function onKey(e) {
     ']': () => setSpeed(store.get('speed', 1) + 0.1), '[': () => setSpeed(store.get('speed', 1) - 0.1),
     Enter: toggleFullscreen, f: toggleFullscreen,
     m: () => { v.muted = !v.muted; osd(v.muted ? '🔇 Silencio' : '🔊 Sonido'); },
+    a: setLoopA, b: () => { if (S.loopB != null) clearLoop(); else setLoopB(); },
   }[k];
   if (act) {
     // Fase de captura + preventDefault: así ni los controles del vídeo ni un botón con foco
@@ -961,6 +985,7 @@ function showKeys() {
     ['C', 'Velocidad +0,1'], ['Z', 'Velocidad −0,1'], ['X', 'Velocidad normal (1×)'],
     ['N', 'Nueva nota: fija el momento actual y escribes'], ['S', 'Nota con captura de pantalla'],
     ['Intro (escribiendo una nota)', 'Guardar la nota y volver al vídeo'], ['Mayús + Intro', 'Nueva línea en la nota'], ['Esc', 'Cancelar la nota'],
+    ['A / B', 'Bucle: inicio / final (B otra vez lo quita)'], ['Ctrl + K', 'Buscador rápido'],
     ['Mayús + N / P', 'Lección siguiente / anterior'], ['M', 'Silenciar'], ['Ctrl + Intro', 'Publicar comentario']];
   openModal(`<h3>Atajos de teclado</h3><table style="width:100%;margin-top:10px">${rows.map(r => `<tr><td style="padding:4px 10px 4px 0"><span class="kbd">${r[0]}</span></td><td>${r[1]}</td></tr>`).join('')}</table>
     <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal()">Cerrar</button></div>`);
@@ -1035,7 +1060,7 @@ function hitItem(r) {
       <div class="where">${esc(r.courseName)} › ${r.module ? esc(r.module) + ' › ' : ''}${link ? `<a href="${link}">${esc(r.lessonName)}</a>` : `${esc(r.lessonName)} <span class="badge warn">ya no está en el disco</span>`}</div>
       <div class="text">${richText(r.text)}</div>
       ${r.hasShot ? `<img class="shot" loading="lazy" src="api/shot/${r.courseId}/${r.id}" data-img alt="captura">` : ''}
-      <div class="meta">${r.kind === 'comentario' ? '<span>Comentario</span>' : ''}${r.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}<span>${esc(fmtDate(r.createdAt))}</span></div>
+      <div class="meta">${r.kind === 'comentario' ? '<span>Comentario</span>' : ''}${colorBadge(r.color)}${r.favorite ? '<span title="Nota favorita">★</span>' : ''}${r.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}<span>${esc(fmtDate(r.createdAt))}</span></div>
     </div></div>`;
 }
 
@@ -1092,11 +1117,12 @@ async function showSettings() {
     ${st.remote ? `<div class="alert">Estás conectado a otro equipo por la red. Los ajustes se cambian en el equipo que tiene el pendrive.</div>` : `
     <div class="card">
       <h3>Carpetas de cursos</h3>
-      <p class="muted">Puedes añadir tantas carpetas como quieras. Una <b>biblioteca</b> es una carpeta donde cada subcarpeta es un curso; también puedes añadir un <b>curso suelto</b>. Las carpetas que están en el pendrive se guardan de forma relativa, así funcionan aunque cambie la letra de la unidad o el ordenador.</p>
-      ${(st.sources || []).map(sc => `<div class="src-row"><span>${sc.kind === 'curso' ? '🎬 Curso' : '📚 Biblioteca'}</span><span class="path">${esc(sc.path)}</span>
+      <p class="muted">Jerarquía: <b>Curso › Sección › Lección</b>. Normalmente añades la carpeta de un curso (sus subcarpetas son secciones). Si una carpeta contiene varios cursos, márcala como «carpeta con varios cursos». Las carpetas que están en el pendrive se guardan de forma relativa, así funcionan aunque cambie la letra de la unidad o el ordenador.</p>
+      ${(st.sources || []).map(sc => `<div class="src-row"><span>${sc.kind === 'curso' ? '🎬 Curso' : '📚 Varios cursos'}</span><span class="path">${esc(sc.path)}</span>
         ${!sc.exists ? '<span class="badge warn">no encontrada</span>' : sc.portable ? '<span class="badge ok">en el pendrive</span>' : '<span class="badge warn" title="Esta carpeta no está dentro del pendrive: no viajará contigo a otro ordenador.">fuera del pendrive</span>'}
+        <button class="btn small" data-kind-src="${esc(sc.path)}" data-kind="${sc.kind === 'curso' ? 'biblioteca' : 'curso'}" title="${sc.kind === 'curso' ? 'Tratar cada subcarpeta como un curso distinto' : 'Tratar esta carpeta como un único curso con secciones'}">${sc.kind === 'curso' ? 'Es una carpeta con varios cursos' : 'Es un solo curso'}</button>
         <button class="btn small danger" data-rm-src="${esc(sc.path)}">Quitar</button></div>`).join('') || '<p class="muted">No hay carpetas.</p>'}
-      <div class="row" style="margin-top:.6rem"><button class="btn primary" id="addSrc">＋ Añadir carpeta…</button><button class="btn" id="rescan">↻ Reescanear</button></div>
+      <div class="row" style="margin-top:.6rem"><button class="btn primary" id="addSrc">＋ Añadir curso…</button><button class="btn" id="rescan">↻ Reescanear</button></div>
       <small class="muted">Quitar una carpeta no borra nada: los vídeos y sus notas siguen en el disco.</small>
     </div>
     <div class="card">
@@ -1139,12 +1165,16 @@ async function showSettings() {
     <p class="muted">AulaPortátil ${esc(st.version)} · <a href="#" id="keysLink">Atajos de teclado</a></p>
   </div>`;
   $('#keysLink').onclick = e => { e.preventDefault(); showKeys(); };
+  settingsExtras(st);
   bindScale($('#scaleBox'));
   $('#hintsOn').onchange = e => store.set('hints', e.target.checked);
   $('#backupNow').onclick = async () => { try { const r = await api('api/backup', { method: 'POST' }); toast(`Copia hecha de ${r.count} curso(s)`); } catch (e) { fail(e); } };
   if (st.remote) return;
   $('#rescan').onclick = async () => { S.state = await api('api/rescan', { method: 'POST' }); toast(`${S.state.courses.length} curso(s) encontrados`); };
   $('#addSrc').onclick = () => browseFolder(st.base);
+  $$('[data-kind-src]').forEach(b => b.onclick = async () => {
+    try { S.state = await api('api/sources', { method: 'POST', body: { action: 'add', path: b.dataset.kindSrc, kind: b.dataset.kind } }); showSettings(); toast('Cambiado'); } catch (e) { fail(e); }
+  });
   $$('[data-rm-src]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Quitar esta carpeta de la app? No se borra ningún archivo.')) return;
     try { S.state = await api('api/sources', { method: 'POST', body: { action: 'remove', path: b.dataset.rmSrc } }); showSettings(); } catch (e) { fail(e); }
@@ -1160,29 +1190,36 @@ async function showSettings() {
   $('#lanApply').onclick = applyLan;
 }
 
+// Explorador para añadir cursos. Por defecto la carpeta elegida ES el curso
+// (sus subcarpetas son secciones y dentro están las lecciones).
 async function browseFolder(path) {
   let d;
   try { d = await api('api/browse?ruta=' + encodeURIComponent(path || '')); } catch (e) { fail(e); return; }
-  const b = openModal(`<h3>Añadir cursos</h3>
-    <p class="muted" style="margin:.3rem 0 0">Busca la carpeta. Para que todo viaje contigo, mejor que esté dentro del pendrive.</p>
-    <div class="row" style="margin-top:8px">${d.roots.map(r => `<button class="btn small" data-go="${esc(r)}">${esc(r)}</button>`).join('')}<button class="btn small" data-go="${esc(d.base)}">Pendrive (carpeta de la app)</button></div>
-    <div class="path" style="margin-top:10px">${esc(d.path)}</div>
-    <div class="dir-list">${d.parent ? `<button data-go="${esc(d.parent)}">⬆ ..</button>` : ''}${d.dirs.map(x => `<button data-go="${esc(x.path)}">📁 ${esc(x.name)}</button>`).join('') || '<div class="empty">Sin subcarpetas</div>'}</div>
-    <div class="row" style="justify-content:flex-end"><button class="btn" id="bCancel">Cancelar</button>
-      <button class="btn" id="bCourse" title="Esta carpeta es un único curso (sus subcarpetas son módulos)">Añadir como un curso</button>
-      <button class="btn primary" id="bLib" title="Cada subcarpeta de esta carpeta es un curso">Añadir: cada subcarpeta es un curso</button></div>`);
+  const b = openModal(`<h3>Añadir un curso</h3>
+    <p class="muted" style="margin:.3rem 0 0">Elige la carpeta del curso. Sus subcarpetas serán las <b>secciones</b> y los vídeos, las <b>lecciones</b>. Para que todo viaje contigo, mejor que esté dentro del pendrive.</p>
+    <div class="row" style="margin-top:.5rem">${d.roots.map(r => `<button class="btn small" data-go="${esc(r)}">${esc(r)}</button>`).join('')}<button class="btn small" data-go="${esc(d.base)}">Pendrive</button></div>
+    <div class="path" style="margin-top:.6rem">${esc(d.path)}</div>
+    <div class="dir-list">${d.parent ? `<div class="dir-row"><button class="dir-open" data-go="${esc(d.parent)}">⬆ Subir</button></div>` : ''}${d.dirs.map(x => `
+      <div class="dir-row"><button class="dir-open" data-go="${esc(x.path)}" title="Abrir para ver lo que hay dentro">📁 ${esc(x.name)} <span class="muted">›</span></button>
+      <button class="btn small primary" data-add="${esc(x.path)}" title="Añadir esta carpeta como un curso">＋ Añadir como curso</button></div>`).join('') || '<div class="empty">Sin subcarpetas</div>'}</div>
+    <div class="row" style="justify-content:space-between">
+      <button class="btn small ghost" id="bLib" title="Úsalo si esta carpeta contiene varios cursos, cada uno en su subcarpeta">Esta carpeta contiene varios cursos…</button>
+      <span class="row"><button class="btn" id="bCancel">Cancelar</button>
+      <button class="btn primary" id="bCourse">＋ Añadir «${esc(d.path.split(/[\\/]/).filter(Boolean).pop() || d.path)}» como curso</button></span></div>`);
   $$('[data-go]', b).forEach(x => x.onclick = () => browseFolder(x.dataset.go));
   $('#bCancel').onclick = closeModal;
-  const add = async kind => {
+  const add = async (path, kind) => {
     try {
       const before = (S.state && S.state.courses.length) || 0;
-      S.state = await api('api/sources', { method: 'POST', body: { action: 'add', path: d.path, kind } });
-      closeModal(); toast(`Añadido. Ahora hay ${S.state.courses.length} curso(s) (${S.state.courses.length - before >= 0 ? '+' : ''}${S.state.courses.length - before}).`);
+      S.state = await api('api/sources', { method: 'POST', body: { action: 'add', path, kind } });
+      const diff = S.state.courses.length - before;
+      closeModal(); toast(kind === 'curso' ? 'Curso añadido' : `Añadidos ${diff} curso(s)`);
       route();
     } catch (e) { fail(e); }
   };
-  $('#bCourse').onclick = () => add('curso');
-  $('#bLib').onclick = () => add('biblioteca');
+  $$('[data-add]', b).forEach(x => x.onclick = () => add(x.dataset.add, 'curso'));
+  $('#bCourse').onclick = () => add(d.path, 'curso');
+  $('#bLib').onclick = () => { if (confirm('Se añadirá CADA subcarpeta de esta carpeta como un curso distinto. ¿Seguro?')) add(d.path, 'biblioteca'); };
 }
 
 /* ---------- Tamaño de interfaz y de texto (por dispositivo) ---------- */
@@ -1229,4 +1266,3 @@ $('#quitBtn').onclick = async () => {
   setTimeout(() => window.close(), 800);
 };
 
-route();

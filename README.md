@@ -7,8 +7,8 @@ base de datos SQLite **por curso** guardada junto a sus vídeos.
 ## Funciones
 
 - Varias carpetas de cursos: bibliotecas (cada subcarpeta es un curso) o cursos sueltos.
-  Las subcarpetas de un curso son módulos.
-- Orden manual con arrastrar y soltar (y flechas ↑↓ en táctil) de cursos, módulos y lecciones.
+  Las subcarpetas de un curso son secciones.
+- Orden manual con arrastrar y soltar (y flechas ↑↓ en táctil) de cursos, secciones y lecciones.
   El orden de cursos va en `app/config.json`; el de lecciones, en la tabla `item_order` del curso.
 - Escala independiente de interfaz y de texto (por dispositivo).
 - Reproductor con velocidad (pasos de 0,1×: C/Z/X), atajos flotantes sobre el vídeo, subtítulos `.srt`/`.vtt`, reanudar donde lo dejaste,
@@ -25,6 +25,14 @@ base de datos SQLite **por curso** guardada junto a sus vídeos.
 - **Modo servidor**: comparte los cursos en la red local para iPhone, iPad, Apple TV
   (vía AirPlay o VLC) y cualquier navegador, con PIN opcional y código QR.
 - Materiales (PDF, etc.) de cada carpeta enlazados en el temario.
+
+- Mover sin perder datos: vídeos/secciones dentro del curso (nombre+tamaño, tamaño, nombre o
+  nombre sin extensión), cursos enteros (se buscan por `course_uuid` guardado en su `.curso.db`)
+  y vídeos entre cursos (se trasladan notas, comentarios, progreso y estadísticas).
+- Colores con nombre, bucle A‑B, favoritas y «repasar más tarde», estadísticas con racha,
+  modo repaso con tarjetas, buscador rápido Ctrl+K, portadas de curso, conversión a MP4 con
+  ffmpeg (descargado a `app/ffmpeg/`).
+- Windows: sin consola, con icono en la bandeja del sistema. Mac: `AulaPortatil.app` sin Terminal.
 
 ## Datos
 

@@ -70,6 +70,7 @@ type Node struct {
 }
 
 type Course struct {
+	UUID   string
 	Key    string
 	ID     string
 	Name   string
@@ -180,7 +181,62 @@ func (l *Library) Scan() error {
 	for _, c := range l.order {
 		c.Load()
 	}
+	l.sortCourses()
+	l.transferMoved()
 	return nil
+}
+
+// transferMoved: si un vídeo se movió de un curso a otro, su lección aparece como nueva en el
+// destino y como desaparecida en el origen. Se reconoce por nombre y tamaño y se trasladan
+// sus notas, comentarios y progreso.
+func (l *Library) transferMoved() {
+	type cand struct {
+		c  *Course
+		id int64
+	}
+	missing := map[string][]cand{}
+	for _, c := range l.order {
+		if c.store == nil {
+			continue
+		}
+		for _, m := range c.store.missingDetailed() {
+			if m.Size > 64<<10 {
+				k := fmt.Sprintf("%s|%d", foldText(m.Name), m.Size)
+				missing[k] = append(missing[k], cand{c, m.ID})
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	moved := 0
+	for _, c := range l.order {
+		if c.store == nil || len(c.store.NewLessons) == 0 {
+			continue
+		}
+		newSet := map[int64]bool{}
+		for _, id := range c.store.NewLessons {
+			newSet[id] = true
+		}
+		for _, ls := range c.Order {
+			if !newSet[ls.ID] {
+				continue
+			}
+			k := fmt.Sprintf("%s|%d", foldText(path.Base(ls.Rel)), ls.Size)
+			cs := missing[k]
+			if len(cs) != 1 || cs[0].c == c {
+				continue
+			}
+			if cs[0].c.store.TransferLesson(cs[0].id, c.store, ls.ID) == nil {
+				moved++
+				delete(missing, k)
+			}
+		}
+		c.store.NewLessons = nil
+	}
+	if moved > 0 {
+		fmt.Printf(" %d lección(es) movidas entre cursos: sus notas se han trasladado.\n", moved)
+	}
 }
 
 // sortCourses aplica el orden manual; los cursos nuevos van al final en orden natural.
@@ -189,10 +245,22 @@ func (l *Library) sortCourses() {
 	for i, k := range l.custom {
 		pos[k] = i
 	}
+	key := func(c *Course) string {
+		if c.UUID != "" {
+			return c.UUID
+		}
+		return c.Key
+	}
 	sort.SliceStable(l.order, func(i, j int) bool {
 		a, b := l.order[i], l.order[j]
-		pa, oka := pos[a.Key]
-		pb, okb := pos[b.Key]
+		pa, oka := pos[key(a)]
+		pb, okb := pos[key(b)]
+		if !oka {
+			pa, oka = pos[a.Key]
+		}
+		if !okb {
+			pb, okb = pos[b.Key]
+		}
 		if oka && okb {
 			return pa < pb
 		}
@@ -209,7 +277,11 @@ func (l *Library) SetCourseOrder(ids []string) []string {
 	var keys []string
 	for _, id := range ids {
 		if c := l.courses[id]; c != nil {
-			keys = append(keys, c.Key)
+			if c.UUID != "" {
+				keys = append(keys, c.UUID)
+			} else {
+				keys = append(keys, c.Key)
+			}
 		}
 	}
 	l.custom = keys
@@ -301,6 +373,9 @@ func (c *Course) Load() {
 		c.byRel[ls.Rel] = ls
 	}
 	c.ByID = map[int64]*Lesson{}
+	if c.store != nil {
+		c.UUID = c.store.UUID
+	}
 	if c.store == nil {
 		for i, ls := range c.Order { // ids temporales para poder reproducir igualmente
 			ls.ID = int64(-(i + 1))
