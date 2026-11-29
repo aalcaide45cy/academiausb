@@ -68,6 +68,10 @@ Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que inst
    - Marcas de las notas (Ajustes): crea las que quieras, cada una con color, emoji opcional
      y tu texto (p. ej. ❗ Importante, ❓ Duda, 💡 Idea). Se ven en el temario, en la barra
      bajo el vídeo, en las tarjetas de curso y en las listas.
+   - 📦 Copiar / mover un curso (botón en el temario o en Ajustes): lleva el curso entero
+     (vídeos, materiales, notas y progreso) a otra carpeta o unidad. «Mover» primero copia,
+     comprueba cada archivo byte a byte y solo entonces borra el original. Si algo falla
+     (disco lleno, archivo en uso, lo cancelas...) se para y NO borra nada del original.
    - Mini reproductor: si cambias de pestaña (Notas, Mi lista, Estadísticas...) el vídeo sigue
      sonando en pequeño abajo a la derecha. ⤢ vuelve a la lección, ✕ lo cierra.
    - Bucle A-B: tecla A marca el inicio, B el final (B otra vez lo quita).

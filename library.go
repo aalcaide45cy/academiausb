@@ -79,6 +79,7 @@ type Course struct {
 
 	mu     sync.Mutex
 	store  *Store
+	busy   bool // copiando/moviendo: base de datos cerrada, no se reabre
 	Err    string
 	Tree   *Node
 	Order  []*Lesson
@@ -352,7 +353,7 @@ func hasVideos(dir string, depth int) bool {
 func (c *Course) Load() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.store == nil {
+	if c.store == nil && !c.busy {
 		st, err := OpenStore(c.Dir, c.Name)
 		if err != nil {
 			c.Err = "No se pudo abrir la base de datos del curso (¿pendrive en solo lectura?): " + err.Error()
@@ -394,7 +395,22 @@ func (c *Course) Load() {
 func (c *Course) Store() *Store {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.busy {
+		return nil
+	}
 	return c.store
+}
+
+// SetBusy cierra la base de datos del curso mientras se copia o se mueve, para que la copia
+// sea exacta y no se escriba nada nuevo en el origen. Al terminar se vuelve a abrir.
+func (c *Course) SetBusy(b bool) {
+	c.mu.Lock()
+	c.busy = b
+	if b && c.store != nil {
+		c.store.Close()
+		c.store = nil
+	}
+	c.mu.Unlock()
 }
 
 func (c *Course) Lesson(id int64) *Lesson {

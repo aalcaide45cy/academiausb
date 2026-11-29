@@ -308,6 +308,7 @@ function renderCourseShell() {
           </div></div>
         <a class="btn small" href="#/buscar?curso=${c.summary.id}">🔎 Notas del curso</a>
         <button class="btn small" id="orgTree" title="Ordenar lecciones y secciones">⇅ Organizar</button>
+        ${st.remote ? '' : `<button class="btn small" id="xferBtn" title="Copiar o mover este curso a otra carpeta o unidad">📦 Copiar / mover</button>`}
         <button class="btn small ghost" id="resetProg" title="Reiniciar progreso: marcar todo como no visto">↺</button>
       </div>
     </aside>
@@ -398,6 +399,7 @@ function renderCourseShell() {
   $('#openSide').onclick = toggleSidebar;
   $('#closeSide').onclick = () => $('#sidebar').classList.remove('open');
   $('#orgTree').onclick = () => { S.organize = !S.organize; $('#orgTree').classList.toggle('on', S.organize); $('#lessonFilter').value = ''; renderTree(); };
+  if ($('#xferBtn')) $('#xferBtn').onclick = () => openTransfer(c.summary.id);
   $('#resetProg').onclick = async () => {
     if (!confirm('¿Reiniciar el progreso de este curso? Las notas y comentarios no se borran.')) return;
     await api(`api/courses/${S.cid}/reset`, { method: 'POST' }); await refreshCourse(); toast('Progreso reiniciado');
@@ -1173,7 +1175,7 @@ async function showSettings() {
         ${!sc.exists ? '<span class="badge warn">no encontrada</span>' : sc.portable ? '<span class="badge ok">en el pendrive</span>' : '<span class="badge warn" title="Esta carpeta no está dentro del pendrive: no viajará contigo a otro ordenador.">fuera del pendrive</span>'}
         <button class="btn small" data-kind-src="${esc(sc.path)}" data-kind="${sc.kind === 'curso' ? 'biblioteca' : 'curso'}" title="${sc.kind === 'curso' ? 'Tratar cada subcarpeta como un curso distinto' : 'Tratar esta carpeta como un único curso con secciones'}">${sc.kind === 'curso' ? 'Es una carpeta con varios cursos' : 'Es un solo curso'}</button>
         <button class="btn small danger" data-rm-src="${esc(sc.path)}">Quitar</button></div>`).join('') || '<p class="muted">No hay carpetas.</p>'}
-      <div class="row" style="margin-top:.6rem"><button class="btn primary" id="addSrc">＋ Añadir curso…</button><button class="btn" id="rescan">↻ Reescanear</button></div>
+      <div class="row" style="margin-top:.6rem"><button class="btn primary" id="addSrc">＋ Añadir curso…</button><button class="btn" id="rescan">↻ Reescanear</button><button class="btn" id="xferSet" title="Copia o mueve un curso completo (vídeos, notas y progreso) a otra carpeta o unidad">📦 Copiar o mover un curso…</button></div>
       <small class="muted">Quitar una carpeta no borra nada: los vídeos y sus notas siguen en el disco.</small>
     </div>
     <div class="card">
@@ -1223,6 +1225,7 @@ async function showSettings() {
   if (st.remote) return;
   $('#rescan').onclick = async () => { S.state = await api('api/rescan', { method: 'POST' }); toast(`${S.state.courses.length} curso(s) encontrados`); };
   $('#addSrc').onclick = () => browseFolder(st.base);
+  $('#xferSet').onclick = () => openTransfer();
   $$('[data-kind-src]').forEach(b => b.onclick = async () => {
     try { S.state = await api('api/sources', { method: 'POST', body: { action: 'add', path: b.dataset.kindSrc, kind: b.dataset.kind } }); showSettings(); toast('Cambiado'); } catch (e) { fail(e); }
   });

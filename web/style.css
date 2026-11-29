@@ -315,3 +315,12 @@ main { min-height: calc(100vh - var(--top, 3.125rem)); }
 .mini .player-wrap video { max-height: 14rem; }
 .mini .key-hints, .mini .next-overlay { display: none !important; }
 body:has(#mini:not(.hidden)) { padding-bottom: 18rem; }
+.alert.ok { background: color-mix(in srgb, var(--ok, #30a46c) 12%, var(--surface)); border-color: color-mix(in srgb, var(--ok, #30a46c) 40%, transparent); }
+.xf-lbl { display: grid; gap: 0.25rem; margin: 0.5rem 0 0.25rem; font-weight: 600; }
+.xf-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.6rem; }
+.xf-mode label { border: 1px solid var(--border); border-radius: 0.625rem; padding: 0.5rem 0.75rem; cursor: pointer; }
+.xf-mode label.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.xf-mode small { color: var(--muted); font-size: calc(0.78rem * var(--ts)); }
+.xf-target { margin-top: 0.6rem; font-size: calc(0.85rem * var(--ts)); }
+.xf-bar { height: 0.625rem; margin: 0.75rem 0 0.375rem; }
+.xf-file { font-size: calc(0.78rem * var(--ts)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.2em; }

@@ -29,6 +29,9 @@ base de datos SQLite **por curso** guardada junto a sus vídeos.
 - Mover sin perder datos: vídeos/secciones dentro del curso (nombre+tamaño, tamaño, nombre o
   nombre sin extensión), cursos enteros (se buscan por `course_uuid` guardado en su `.curso.db`)
   y vídeos entre cursos (se trasladan notas, comentarios, progreso y estadísticas).
+- Copiar o mover cursos completos a otra carpeta/unidad (`transfer.go`): copia a una carpeta
+  temporal, verifica SHA-256 de cada archivo, renombra, y solo al mover borra el origen
+  (primero lo aparta con un rename para detectar archivos en uso). Ante cualquier error, para.
 - Marcas de notas personalizables (color + emoji + texto, hasta 30), mini reproductor que
   sigue sonando al cambiar de pestaña, bucle A‑B, favoritas y «repasar más tarde», estadísticas con racha,
   modo repaso con tarjetas, buscador rápido Ctrl+K, portadas de curso, conversión a MP4 con

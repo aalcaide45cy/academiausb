@@ -68,6 +68,7 @@ func (a *App) handler(remote bool) http.Handler {
 	mux.HandleFunc("POST /api/backup", a.apiBackup)
 	mux.HandleFunc("GET /api/qr", a.apiQR)
 	a.routes2(mux)
+	a.routesTransfer(mux)
 	// Solo desde este equipo:
 	mux.HandleFunc("GET /api/browse", a.localOnly(a.apiBrowse))
 	mux.HandleFunc("POST /api/config", a.localOnly(a.apiConfig))
@@ -166,6 +167,7 @@ func (a *App) apiLogin(w http.ResponseWriter, r *http.Request) {
 type courseSummary struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
+	Dir         string  `json:"dir"`
 	Total       int     `json:"total"`
 	Completed   int     `json:"completed"`
 	Percent     float64 `json:"percent"`
@@ -192,7 +194,7 @@ type resume struct {
 
 func summarize(c *Course) courseSummary {
 	_, order, errMsg := c.Snapshot()
-	s := courseSummary{ID: c.ID, Name: c.Name, Total: len(order), Err: errMsg}
+	s := courseSummary{ID: c.ID, Name: c.Name, Dir: c.Dir, Total: len(order), Err: errMsg}
 	var states map[int64]*LessonState
 	if st := c.Store(); st != nil {
 		states = st.States()

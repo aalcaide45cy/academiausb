@@ -23,7 +23,7 @@ var webFS embed.FS
 
 const (
 	appID       = "aulaportatil"
-	appVersion  = "1.4.0"
+	appVersion  = "1.5.0"
 	defaultPort = 8737
 	defaultLAN  = 8738
 )
@@ -79,6 +79,7 @@ type App struct {
 	cfgPath string
 
 	mu       sync.Mutex
+	xfer     *transferJob // copia o traslado de curso en marcha (o el último)
 	cfg      Config
 	lib      *Library
 	localURL string
