@@ -25,7 +25,7 @@ var webFS embed.FS
 
 const (
 	appID       = "aulaportatil"
-	appVersion  = "1.1.0"
+	appVersion  = "1.2.0"
 	defaultPort = 8737
 	defaultLAN  = 8738
 )

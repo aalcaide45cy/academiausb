@@ -256,7 +256,8 @@ type LessonState struct {
 	Completed   bool    `json:"completed"`
 	LastWatched string  `json:"lastWatched"`
 	Notes       int     `json:"notes"`
-	Comments    int     `json:"comments"`
+	Comments    int            `json:"comments"`
+	Colors      map[string]int `json:"colors"` // notas por color
 }
 
 func (s *Store) States() map[int64]*LessonState {
@@ -289,6 +290,21 @@ func (s *Store) States() map[int64]*LessonState {
 				} else {
 					st.Comments = n
 				}
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.db.Query(`SELECT lesson_id, color, COUNT(*) FROM notes WHERE color<>'' GROUP BY lesson_id, color`); err == nil {
+		for rows.Next() {
+			var id int64
+			var c string
+			var n int
+			rows.Scan(&id, &c, &n)
+			if st := out[id]; st != nil {
+				if st.Colors == nil {
+					st.Colors = map[string]int{}
+				}
+				st.Colors[c] = n
 			}
 		}
 		rows.Close()

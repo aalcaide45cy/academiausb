@@ -197,7 +197,8 @@ function courseCard(c) {
     <h3>${esc(c.name)}</h3>
     <div class="progress"><span style="width:${c.percent.toFixed(1)}%"></span></div>
     <div class="stats"><span>${c.completed}/${c.total} lecciones · ${Math.round(c.percent)}%</span>
-      ${c.notes ? `<span>📝 ${c.notes}</span>` : ''}${c.comments ? `<span>💬 ${c.comments}</span>` : ''}</div>
+      ${c.notes ? `<span>📝 ${c.notes}</span>` : ''}${c.comments ? `<span>💬 ${c.comments}</span>` : ''}
+      ${c.colors ? `<a class="cdots" href="#/buscar?curso=${c.id}&tipo=notas" title="Ver las notas de este curso">${colorDots2(c.colors, true)}</a>` : ''}</div>
     ${c.incompat ? `<span class="badge warn" title="Formatos como MKV o AVI no se reproducen en iPhone, iPad ni Apple TV. Conviértelos a MP4.">⚠ ${c.incompat} vídeo(s) pueden no verse en iPhone/iPad</span>` : ''}
     ${c.err ? `<span class="badge warn" title="${esc(c.err)}">⚠ Sin base de datos (solo lectura)</span>` : ''}
     ${target ? `<div class="next-line">${c.resume ? 'Continuar' : 'Siguiente'}: ${esc(target.name)}</div>` : done ? '<span class="badge ok">✓ Curso completado</span>' : ''}
@@ -267,6 +268,7 @@ function renderCourseShell() {
     <section class="main-col">
       <div class="player-wrap" id="playerWrap">
         <video id="video" controls playsinline webkit-playsinline x-webkit-airplay="allow" preload="metadata"></video>
+        <div class="note-track empty" id="noteTrack" title="Tus notas en la línea de tiempo"></div>
         <div class="video-msg hidden" id="videoMsg"></div>
         <div class="next-overlay hidden" id="nextOverlay"></div>
         <div class="osd hidden" id="osd"></div>
@@ -310,6 +312,7 @@ function renderCourseShell() {
   v.addEventListener('ended', onEnded);
   v.addEventListener('error', onVideoError);
   v.addEventListener('timeupdate', () => { const c = $('#liveTime'); if (c) c.textContent = fmtTime(v.currentTime); });
+  v.addEventListener('durationchange', renderNoteTrack);
   v.addEventListener('loadedmetadata', () => { const sp = store.get('speed', 1); v.playbackRate = sp; v.defaultPlaybackRate = sp; });
   v.addEventListener('ratechange', () => { if (Math.abs(v.playbackRate - store.get('speed', 1)) > 0.001 && v.readyState > 0) setSpeed(v.playbackRate, true); });
   $('#spDown').onclick = () => setSpeed(store.get('speed', 1) - 0.1);
@@ -457,7 +460,7 @@ function renderTree(filter = '') {
       } else if (it.type === 'lesson') {
         const l = S.byId[it.lesson.id] || { ...it.lesson, state: {} };
         if (f && !fold(l.name).includes(f)) continue;
-        const notes = l.state.notes ? `<span title="notas">📝${l.state.notes}</span>` : '';
+        const notes = (l.state.notes ? `<span title="notas">📝${l.state.notes}</span>` : '') + colorDots2(l.state.colors);
         const com = l.state.comments ? `<span title="comentarios">💬${l.state.comments}</span>` : '';
         const warn = l.compat !== 'ok' ? `<span title="${esc(compatMsg(l))}">⚠</span>` : '';
         const subs = l.subs && l.subs.length ? `<span title="Tiene subtítulos">CC</span>` : '';
@@ -551,8 +554,12 @@ async function loadLessonData() {
   const d = await api(`api/lesson/${S.cid}/${S.lid}`);
   S.notes = d.notes; S.comments = d.comments;
   const l = S.byId[S.lid];
-  if (l) { l.state.notes = S.notes.length; l.state.comments = S.comments.length; }
+  if (l) {
+    l.state.notes = S.notes.length; l.state.comments = S.comments.length;
+    l.state.colors = {}; S.notes.forEach(n => { if (n.color) l.state.colors[n.color] = (l.state.colors[n.color] || 0) + 1; });
+  }
   renderTab();
+  renderNoteTrack();
 }
 
 function updateDoneBtn() {
@@ -734,8 +741,28 @@ function renderNotes() {
   bindItemActions(body);
 }
 
+// Clase y estilo para que el color de la nota se vea en toda la tarjeta.
+const colorAttr = c => c ? `class="card item colored" style="--nc:var(--c-${c})"` : `class="card item"`;
+// Puntos de color con el número de notas de cada color (temario, tarjetas de curso).
+function colorDots2(colors, withCount) {
+  if (!colors) return '';
+  return COLORS.filter(c => colors[c.k]).map(c => `<span class="cd" style="--nc:var(--c-${c.k})" title="${colors[c.k]} nota(s) ${c.n.toLowerCase()}">${withCount ? colors[c.k] : ''}</span>`).join('');
+}
+
+// Marcas de colores en una barra bajo el vídeo: una por nota, en su minuto. Pulsar = saltar ahí.
+function renderNoteTrack() {
+  const tr = $('#noteTrack'), v = $('#video');
+  if (!tr || !v) return;
+  const dur = v.duration || (S.byId[S.lid] && S.byId[S.lid].state.duration) || 0;
+  if (!dur || !S.notes.length) { tr.innerHTML = ''; tr.classList.add('empty'); return; }
+  tr.classList.remove('empty');
+  tr.innerHTML = S.notes.map(n => `<button class="mark" style="left:${Math.min(100, n.time / dur * 100)}%;${n.color ? `--nc:var(--c-${n.color})` : ''}" data-seek="${n.time}"
+    title="${fmtTime(n.time)} · ${esc(n.text.slice(0, 80))}"></button>`).join('');
+  $$('.mark', tr).forEach(m => m.onclick = () => { v.currentTime = +m.dataset.seek; v.play().catch(() => {}); m.blur(); });
+}
+
 function noteItem(n) {
-  return `<div class="card item" style="border-left-color:${n.color ? `var(--c-${n.color})` : 'transparent'}">
+  return `<div ${colorAttr(n.color)}>
     <div><button class="time-chip" data-seek="${n.time}" title="Ir a este momento">▶ ${fmtTime(n.time)}</button></div>
     <div class="body">
       <div class="text">${richText(n.text) || '<span class="muted">(sin texto)</span>'}</div>
@@ -1002,7 +1029,7 @@ async function showSearch(q) {
 function hitItem(r) {
   const link = r.missing ? '' : `#/curso/${r.courseId}/${r.lessonId}`;
   const seek = r.kind === 'nota' ? (r.missing ? `<span class="time-chip">${fmtTime(r.time)}</span>` : `<a class="time-chip" href="${link}?t=${Math.floor(r.time)}" title="Ir a este momento">▶ ${fmtTime(r.time)}</a>`) : '<span class="badge">💬</span>';
-  return `<div class="card item" style="border-left-color:${r.color ? `var(--c-${r.color})` : 'transparent'}">
+  return `<div ${colorAttr(r.color)}>
     <div>${seek}</div>
     <div class="body">
       <div class="where">${esc(r.courseName)} › ${r.module ? esc(r.module) + ' › ' : ''}${link ? `<a href="${link}">${esc(r.lessonName)}</a>` : `${esc(r.lessonName)} <span class="badge warn">ya no está en el disco</span>`}</div>
@@ -1045,7 +1072,7 @@ async function showPrint(cid, q) {
     if (cid === '_busqueda' && r.courseName !== course) { course = r.courseName; lesson = null; html += `<h2>${esc(course)}</h2>`; }
     const lk = r.courseId + r.lessonId;
     if (lk !== lesson) { lesson = lk; html += `<h3>${r.module ? esc(r.module) + ' › ' : ''}${esc(r.lessonName)}</h3>`; }
-    html += `<div class="pnote">${r.kind === 'nota' ? `<span class="ptime">${fmtTime(r.time)}</span>` : `<span class="ptime">💬 ${esc(fmtDate(r.createdAt, false))}</span>`}
+    html += `<div class="pnote" ${r.color ? `style="border-left-color:var(--c-${r.color})"` : ''}>${r.kind === 'nota' ? `<span class="ptime">${fmtTime(r.time)}</span>` : `<span class="ptime">💬 ${esc(fmtDate(r.createdAt, false))}</span>`}
       <span style="white-space:pre-wrap">${esc(r.text)}</span>${r.tags.length ? ` <small class="muted">#${r.tags.map(esc).join(' #')}</small>` : ''}
       ${r.hasShot ? `<br><img src="api/shot/${r.courseId}/${r.id}" alt="">` : ''}</div>`;
   }

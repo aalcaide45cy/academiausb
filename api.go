@@ -170,7 +170,8 @@ type courseSummary struct {
 	Percent     float64 `json:"percent"`
 	Notes       int     `json:"notes"`
 	Comments    int     `json:"comments"`
-	Incompat    int     `json:"incompat"`
+	Incompat    int            `json:"incompat"`
+	Colors      map[string]int `json:"colors"`
 	LastWatched string  `json:"lastWatched"`
 	Resume      *resume `json:"resume"`
 	Next        *resume `json:"next"`
@@ -203,6 +204,12 @@ func summarize(c *Course) courseSummary {
 		}
 		s.Notes += stt.Notes
 		s.Comments += stt.Comments
+		for c, n := range stt.Colors {
+			if s.Colors == nil {
+				s.Colors = map[string]int{}
+			}
+			s.Colors[c] += n
+		}
 		if stt.Completed {
 			s.Completed++
 		}
