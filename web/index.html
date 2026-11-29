@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AulaPortátil</title>
+<meta name="theme-color" content="#14171f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AulaPortátil">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/"><img src="icon.svg" alt=""> <span>AulaPortátil</span></a>
+  <nav>
+    <a href="#/" data-nav="home">Cursos</a>
+    <a href="#/buscar" data-nav="buscar">Notas y comentarios</a>
+    <a href="#/ajustes" data-nav="ajustes">Ajustes</a>
+  </nav>
+  <span class="lan-pill hidden" id="lanPill" title="Modo servidor activo">● En red</span>
+  <button class="btn ghost small" id="quitBtn" title="Cerrar la app">Salir</button>
+</header>
+<main id="view"></main>
+<div id="toast" class="toast hidden"></div>
+<div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+<script src="app.js"></script>
+</body>
+</html>

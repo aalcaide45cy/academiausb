@@ -1,0 +1,52 @@
+AulaPortátil – cursos en vídeo con notas, comentarios y progreso
+=================================================================
+
+Todo funciona desde el pendrive: la app, los cursos y tus notas. No hay que instalar nada.
+
+1) PREPARAR EL PENDRIVE
+   - Formatea el pendrive en exFAT (funciona en Windows y Mac y admite vídeos de más de 4 GB).
+   - Copia TODO el contenido de esta carpeta a la raíz del pendrive.
+   - Copia cada curso en su propia carpeta dentro de "Cursos". Dentro puedes usar
+     subcarpetas para los módulos:
+        Cursos/
+          Fotografía/
+            01 Introducción/
+              01 Bienvenida.mp4
+              01 Bienvenida.es.srt      <- subtítulos (opcional, mismo nombre que el vídeo)
+              Apuntes.pdf               <- materiales (opcional)
+            02 Exposición/ ...
+
+2) ABRIR LA APP
+   - Windows: doble clic en "AulaPortatil.exe".
+     Se abre una ventana negra (déjala abierta) y la app en una ventana propia.
+     Si Windows SmartScreen avisa: "Más información" -> "Ejecutar de todas formas".
+   - Mac: doble clic en "AulaPortatil (Mac).command".
+     La primera vez, si macOS lo bloquea: clic derecho -> Abrir -> Abrir.
+     Si sigue bloqueado: Ajustes del Sistema -> Privacidad y seguridad -> "Abrir igualmente".
+   - Linux: ejecuta "AulaPortatil (Linux).sh".
+   Para salir, pulsa "Salir" en la app y luego expulsa el pendrive desde el sistema.
+
+3) DÓNDE SE GUARDAN TUS DATOS
+   Cada curso tiene su propia base de datos ".curso.db" dentro de su carpeta (archivo oculto
+   en Mac). Ahí están las notas, comentarios, capturas y el progreso. Si conectas el pendrive
+   en otro ordenador, la app encuentra esas bases de datos y sigue donde lo dejaste.
+   Si renombras o mueves un vídeo dentro del curso, la app lo reconoce y no pierdes sus notas.
+   Copias automáticas: carpeta ".curso-backups" de cada curso (se guardan las 15 últimas).
+
+4) iPHONE, iPAD Y APPLE TV (MODO SERVIDOR)
+   - En el ordenador con el pendrive abre "AulaPortatil Modo servidor" (o actívalo en Ajustes).
+   - En Ajustes verás una dirección tipo http://192.168.1.20:8738 y un código QR.
+   - iPhone/iPad: abre esa dirección en Safari y pulsa Compartir -> "Añadir a pantalla de inicio".
+   - Apple TV: reproduce la lección en el iPhone/iPad/Mac y pulsa el botón AirPlay del vídeo.
+     O copia el enlace del vídeo (menú ⋯ de la lección) y ábrelo en VLC para Apple TV.
+   - Puedes poner un PIN en Ajustes para que nadie más de tu red entre.
+   Todos los dispositivos deben estar en la misma Wi-Fi y el ordenador encendido.
+
+5) FORMATOS DE VÍDEO
+   Usa MP4 (H.264 + AAC): funciona en todas partes. MKV, AVI o WMV solo se ven en algunos
+   navegadores de ordenador y nunca en iPhone/iPad/Apple TV; la app los marca con ⚠.
+   Para convertirlos: HandBrake (gratis), ajuste "Fast 1080p30".
+
+6) ATAJOS DE TECLADO (en una lección)
+   Espacio: pausa · ← →: 5 s · J / L: 10 s · N: nueva nota · S: nota con captura
+   C: comentario · [ ]: velocidad · Mayús+N / Mayús+P: lección siguiente / anterior · F: pantalla completa
